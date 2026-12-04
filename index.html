@@ -2,7 +2,7 @@
 <html lang="tr">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="theme-color" content="#1e3a5f" />
   <meta name="mobile-web-app-capable" content="yes" />
   <title>Koru Liste Mobil Dönüştürücü</title>
@@ -78,6 +78,18 @@
       border-radius: 999px;
       white-space: nowrap;
       display: none;
+    }
+    .ver-pill {
+      display: inline-block;
+      margin-left: 6px;
+      font-size: 11px;
+      font-weight: 800;
+      vertical-align: middle;
+      background: rgba(251, 191, 36, 0.22);
+      color: #fde68a;
+      border: 1px solid rgba(251, 191, 36, 0.45);
+      padding: 1px 6px;
+      border-radius: 999px;
     }
     .container {
       max-width: 600px;
@@ -280,6 +292,18 @@
       margin-bottom: 12px;
       box-shadow: 0 2px 6px rgba(15, 23, 42, 0.05);
     }
+    .result-card.quick {
+      border-left: 6px solid #047857;
+      background: linear-gradient(180deg, #ecfdf5 0%, #ffffff 55%);
+    }
+    .btn-open-quick {
+      width: 100%;
+      min-height: 56px;
+      font-size: 17px;
+      color: #fff;
+      background: linear-gradient(135deg, #059669, #047857);
+      box-shadow: 0 4px 12px rgba(4, 120, 87, 0.28);
+    }
     .result-card.firms { border-left: 6px solid #d97706; }
     .result-card.blok { border-left: 6px solid #1d4ed8; }
     .rc-title {
@@ -396,20 +420,21 @@
     .viewer-nav-row {
       display: flex;
       align-items: center;
-      gap: 6px;
+      gap: 4px;
       margin-bottom: 7px;
+      flex-wrap: nowrap;
     }
     .v-btn {
       display: inline-flex;
       align-items: center;
       justify-content: center;
-      min-height: 40px;
-      padding: 6px 10px;
+      min-height: 38px;
+      padding: 5px 8px;
       border-radius: 9px;
       border: 1px solid #475569;
       background: #334155;
       color: #fff;
-      font-size: 14px;
+      font-size: 13.5px;
       font-weight: 700;
       cursor: pointer;
       white-space: nowrap;
@@ -426,15 +451,15 @@
       border-color: #ef4444;
     }
     .v-page-select {
-      height: 40px;
+      height: 38px;
       border-radius: 9px;
       border: 1px solid #475569;
       background: #0f172a;
       color: #fff;
-      font-size: 14px;
+      font-size: 13px;
       font-weight: 700;
-      padding: 0 8px;
-      max-width: 125px;
+      padding: 0 5px;
+      max-width: 108px;
     }
     .viewer-search-row {
       position: relative;
@@ -552,6 +577,235 @@
       70% { opacity: 0.85; }
       100% { opacity: 0; }
     }
+
+    /* ---------------- NATIVE QUICK SEARCH & LIST MODAL ---------------- */
+    .quick-overlay {
+      position: fixed;
+      inset: 0;
+      z-index: 10000;
+      background: #f1f5f9;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+    .quick-header {
+      background: #132844;
+      color: #fff;
+      padding: 10px 12px 8px;
+      box-shadow: 0 2px 10px rgba(0, 0, 0, 0.25);
+      flex-shrink: 0;
+    }
+    .quick-top-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin-bottom: 8px;
+    }
+    .quick-title {
+      font-size: 16.5px;
+      font-weight: 800;
+      margin: 0;
+    }
+    .quick-date-pill {
+      font-size: 11.5px;
+      font-weight: 700;
+      background: rgba(59, 130, 246, 0.28);
+      color: #dbeafe;
+      padding: 3px 8px;
+      border-radius: 999px;
+    }
+    .quick-search-row {
+      position: relative;
+      display: flex;
+      align-items: center;
+      margin-bottom: 8px;
+    }
+    #quickSearchInput {
+      width: 100%;
+      height: 44px;
+      border-radius: 10px;
+      border: 2px solid #38bdf8;
+      background: #fff;
+      color: #0f172a;
+      font-size: 15.5px;
+      font-weight: 600;
+      padding: 0 40px 0 12px;
+      outline: none;
+    }
+    #quickSearchClear {
+      position: absolute;
+      right: 6px;
+      width: 32px;
+      height: 32px;
+      border-radius: 7px;
+      border: none;
+      background: #e2e8f0;
+      color: #334155;
+      font-size: 15px;
+      font-weight: 800;
+      cursor: pointer;
+      display: none;
+    }
+    .quick-tabs {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 5px;
+    }
+    .q-tab {
+      border: 1px solid #334155;
+      background: #1e293b;
+      color: #cbd5e1;
+      border-radius: 8px;
+      padding: 6px 3px;
+      font-size: 12px;
+      font-weight: 700;
+      cursor: pointer;
+      text-align: center;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .q-tab.active {
+      background: #10b981;
+      color: #022c22;
+      border-color: #a7f3d0;
+    }
+    .quick-body {
+      flex: 1;
+      overflow-y: auto;
+      padding: 10px 10px 44px;
+      max-width: 640px;
+      width: 100%;
+      margin: 0 auto;
+      -webkit-overflow-scrolling: touch;
+    }
+    .q-card {
+      background: #fff;
+      border: 1.5px solid #cbd5e1;
+      border-radius: 12px;
+      margin-bottom: 8px;
+      overflow: hidden;
+      box-shadow: 0 1px 4px rgba(15, 23, 42, 0.05);
+    }
+    .q-card.highlight { border-color: #d97706; background: #fffbeb; }
+    .q-card-head {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 11px 12px;
+      cursor: pointer;
+      width: 100%;
+      background: transparent;
+      border: none;
+      text-align: left;
+      font-family: inherit;
+    }
+    .q-badge {
+      flex-shrink: 0;
+      min-width: 66px;
+      padding: 6px 8px;
+      border-radius: 8px;
+      background: #1e3a5f;
+      color: #fff;
+      font-size: 13px;
+      font-weight: 800;
+      text-align: center;
+    }
+    .q-badge.amber { background: #b45309; }
+    .q-badge.green { background: #047857; }
+    .q-head-info { flex: 1; min-width: 0; }
+    .q-head-title {
+      font-size: 14.5px;
+      font-weight: 800;
+      color: #0f172a;
+      overflow-wrap: anywhere;
+    }
+    .q-head-sub {
+      font-size: 12.5px;
+      color: #475569;
+      margin-top: 2px;
+    }
+    .q-chev {
+      font-size: 14px;
+      color: #64748b;
+      font-weight: 800;
+      flex-shrink: 0;
+    }
+    .q-card-detail {
+      border-top: 1px solid #e2e8f0;
+      padding: 10px;
+      background: #f8fafc;
+    }
+    .q-plate-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 5px;
+      margin-bottom: 8px;
+    }
+    .q-plate-chip {
+      font-size: 12px;
+      font-weight: 800;
+      background: #dbeafe;
+      color: #1e3a8a;
+      padding: 3px 8px;
+      border-radius: 6px;
+    }
+    .q-notif {
+      background: #fff;
+      border: 1px solid #cbd5e1;
+      border-radius: 9px;
+      padding: 9px 10px;
+      margin-bottom: 7px;
+      font-size: 13.5px;
+      line-height: 1.42;
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+    }
+    .q-notif.yellow { background: #fef9c3; border-color: #eab308; }
+    .q-notif.orange { background: #ffedd5; border-color: #f97316; }
+    .q-notif-meta {
+      margin-top: 6px;
+      padding-top: 5px;
+      border-top: 1px dashed #cbd5e1;
+      font-size: 12px;
+      font-weight: 700;
+      color: #334155;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+    .q-row-btn {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      width: 100%;
+      background: #fff;
+      border: 1.5px solid #cbd5e1;
+      border-radius: 11px;
+      padding: 11px 12px;
+      margin-bottom: 7px;
+      text-align: left;
+      cursor: pointer;
+      font-family: inherit;
+    }
+    .q-emp-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      padding: 7px 6px;
+      border-bottom: 1px solid #e2e8f0;
+      font-size: 13.5px;
+    }
+    .q-emp-row:last-child { border-bottom: none; }
+    .q-empty {
+      text-align: center;
+      padding: 32px 16px;
+      color: #64748b;
+      font-weight: 700;
+      font-size: 15px;
+    }
   </style>
 </head>
 <body>
@@ -559,7 +813,7 @@
     <div class="topbar-row">
       <img src="icons/icon-192.png" alt="Koru Liste" class="app-icon" />
       <div>
-        <h1 class="app-title">Koru Liste Dönüştürücü</h1>
+        <h1 class="app-title">Koru Liste Dönüştürücü <span class="ver-pill">v5</span></h1>
         <p class="app-sub">Firmalar &amp; Blok 1–7 / 16 Mobil Rehber</p>
       </div>
       <span id="offlineBadge" class="offline-pill">Çevrimdışı Hazır ✓</span>
@@ -626,8 +880,17 @@
 
         <div id="diffBox" class="diff-box hidden"></div>
 
+        <div id="quickCard" class="result-card quick hidden">
+          <h3 class="rc-title">⚡ Hızlı Arama &amp; Liste Modu (Telefonda En Rahat)</h3>
+          <p class="rc-meta">PDF okuyucu beklemeden daire, kişi (Türkçe veya harfsiz) ve plakaları anında arayın, dokunup açın.</p>
+          <button id="openQuickBtn" class="btn btn-open-quick" type="button">
+            ⚡ Telefonda Hızlı Ara &amp; Aç
+          </button>
+        </div>
+
         <div class="android-tip">
-          💡 <strong>Daire ve firmalara dokunarak sayfaya atlamak için</strong> aşağıdaki büyük <strong>"👁️ Rehberi Aç (Tıklanabilir)"</strong> butonlarını kullanın. <em>(Son yüklediğiniz liste telefonda kayıtlı kalır.)</em>
+          💡 <strong>Dokunma ve Arama:</strong> En rahat kullanım için yukarıdaki <strong>"⚡ Hızlı Ara &amp; Aç"</strong> veya aşağıdaki <strong>"👁️ Rehberi Aç"</strong> butonlarını kullanın.<br />
+          📥 İndirdiğiniz <code>.pdf</code> dosyalarını telefonunuzda açarken Android önizleyicisi tıklamaları açmazsa, ücretsiz <strong>Adobe Acrobat Reader</strong> veya <strong>ReadEra</strong> ile açın <em>(hem tıklama hem Türkçe/harfsiz arama çalışır)</em>.
         </div>
 
         <div class="result-card firms">
@@ -663,7 +926,7 @@
       <ol>
         <li>Yukarıdan <strong>Ana Ekrana Ekle</strong> butonuna (veya Chrome sağ üst menüden <em>Ana ekrana ekle</em>'ye) dokunun.</li>
         <li>WhatsApp'ta yeni liste PDF'i geldiğinde bu uygulamadan <strong>📂 Yeni PDF Seç</strong> diyebilir veya PDF'e basılı tutup <strong>Paylaş → Koru Liste</strong> seçebilirsiniz.</li>
-        <li><strong>👁️ Rehberi Aç (Dokunmatik &amp; Tıklanabilir)</strong> butonuna bastığınızda 1. sayfadaki tüm daire/firma kutularına dokunarak doğrudan ilgili sayfaya atlayabilir ve üstteki arama kutusundan Türkçe harf kullanmadan (<code>ozpinar</code>, <code>34njr212</code>, <code>6/3</code>) arama yapabilirsiniz.</li>
+        <li><strong>⚡ Telefonda Hızlı Ara &amp; Aç</strong> veya <strong>👁️ Rehberi Aç</strong> butonlarına bastığınızda başka PDF programına gerek kalmadan daire/firma/plakaya dokunup anında arama (<code>özpınar</code>, <code>ozpinar</code>, <code>34gde656</code>, <code>6/3</code>) yapabilirsiniz.</li>
       </ol>
     </details>
   </main>
@@ -672,10 +935,12 @@
   <div id="viewerModal" class="viewer-overlay hidden" role="dialog" aria-modal="true">
     <div class="viewer-header">
       <div class="viewer-nav-row">
-        <button id="viewerHomeBtn" class="v-btn v-btn-home" type="button">🏠 S.1 Fihrist</button>
+        <button id="viewerHomeBtn" class="v-btn v-btn-home" type="button">🏠 S.1</button>
         <button id="viewerPrevBtn" class="v-btn" type="button" aria-label="Önceki Sayfa">◀</button>
         <select id="viewerPageSelect" class="v-page-select" aria-label="Sayfa Seç"></select>
         <button id="viewerNextBtn" class="v-btn" type="button" aria-label="Sonraki Sayfa">▶</button>
+        <button id="viewerZoomOutBtn" class="v-btn" type="button" aria-label="Uzaklaştır">−</button>
+        <button id="viewerZoomInBtn" class="v-btn" type="button" aria-label="Yakınlaştır">+</button>
         <button id="viewerCloseBtn" class="v-btn v-btn-close" type="button">✖ Kapat</button>
       </div>
       <div class="viewer-search-row">
@@ -683,7 +948,7 @@
           id="viewerSearchInput"
           type="search"
           autocomplete="off"
-          placeholder="🔍 İsim (ozpinar), plaka (34k6182), daire (6/3) veya firma ara..."
+          placeholder="🔍 İsim (özpınar / ozpinar), plaka (34gde656), daire (6/3) ara..."
         />
         <button id="viewerSearchClear" type="button">✕</button>
       </div>
@@ -696,6 +961,33 @@
         <div id="viewerHotspots"></div>
       </div>
     </div>
+  </div>
+
+  <!-- Native Mobile Quick Search & Interactive Card Modal -->
+  <div id="quickModal" class="quick-overlay hidden" role="dialog" aria-modal="true">
+    <div class="quick-header">
+      <div class="quick-top-row">
+        <h2 class="quick-title">⚡ Hızlı Mobil Liste</h2>
+        <span id="quickDatePill" class="quick-date-pill">-</span>
+        <button id="quickCloseBtn" class="v-btn v-btn-close" type="button">✖ Kapat</button>
+      </div>
+      <div class="quick-search-row">
+        <input
+          id="quickSearchInput"
+          type="search"
+          autocomplete="off"
+          placeholder="🔍 Ara: özpınar, ozpinar, 34gde656, 6/3, üçay..."
+        />
+        <button id="quickSearchClear" type="button">✕</button>
+      </div>
+      <div class="quick-tabs" id="quickTabs">
+        <button type="button" class="q-tab active" data-tab="groups">🏠 Daireler</button>
+        <button type="button" class="q-tab" data-tab="plates">🚗 Plakalar</button>
+        <button type="button" class="q-tab" data-tab="firms">🏢 Firmalar</button>
+        <button type="button" class="q-tab" data-tab="oturum">📋 Oturum</button>
+      </div>
+    </div>
+    <div id="quickBody" class="quick-body"></div>
   </div>
 
   <script src="vendor/pdf.min.js"></script>

@@ -32,6 +32,8 @@
 
   const openFirmsViewerBtn = document.getElementById("openFirmsViewerBtn");
   const openBlokViewerBtn = document.getElementById("openBlokViewerBtn");
+  const quickCard = document.getElementById("quickCard");
+  const openQuickBtn = document.getElementById("openQuickBtn");
   const dlFirmsBtn = document.getElementById("dlFirmsBtn");
   const shareFirmsBtn = document.getElementById("shareFirmsBtn");
   const dlBlokBtn = document.getElementById("dlBlokBtn");
@@ -43,6 +45,8 @@
   const viewerHomeBtn = document.getElementById("viewerHomeBtn");
   const viewerPrevBtn = document.getElementById("viewerPrevBtn");
   const viewerNextBtn = document.getElementById("viewerNextBtn");
+  const viewerZoomOutBtn = document.getElementById("viewerZoomOutBtn");
+  const viewerZoomInBtn = document.getElementById("viewerZoomInBtn");
   const viewerPageSelect = document.getElementById("viewerPageSelect");
   const viewerCloseBtn = document.getElementById("viewerCloseBtn");
   const viewerSearchInput = document.getElementById("viewerSearchInput");
@@ -52,6 +56,15 @@
   const pageStage = document.getElementById("pageStage");
   const viewerCanvas = document.getElementById("viewerCanvas");
   const viewerHotspots = document.getElementById("viewerHotspots");
+
+  // Native Quick Search & List Modal Elements
+  const quickModal = document.getElementById("quickModal");
+  const quickDatePill = document.getElementById("quickDatePill");
+  const quickCloseBtn = document.getElementById("quickCloseBtn");
+  const quickSearchInput = document.getElementById("quickSearchInput");
+  const quickSearchClear = document.getElementById("quickSearchClear");
+  const quickTabsEl = document.getElementById("quickTabs");
+  const quickBody = document.getElementById("quickBody");
 
   if (window.pdfjsLib) {
     window.pdfjsLib.GlobalWorkerOptions.workerSrc = "./vendor/pdf.worker.min.js";
@@ -63,11 +76,19 @@
   let currentOutputs = null;
 
   // Active Viewer State
+  const ZOOM_LEVELS = [1.0, 1.3, 1.6, 2.0];
+  let viewerZoomIdx = 0;
   let viewerPdfDoc = null;
   let viewerPageMeta = [];
   let viewerCurPage = 1;
   let viewerTotalPages = 1;
   let viewerRenderTask = null;
+
+  // Quick Modal State
+  let quickActiveTab = "groups";
+  let quickPinnedTab = false;
+  let quickExpandedGroups = new Set();
+  let quickExpandedFirms = new Set();
 
   // Service Worker registration + auto-reload when a new version activates
   if ("serviceWorker" in navigator) {
@@ -295,7 +316,14 @@
       firmsPageMeta: res.firmsPageMeta || [],
       blokPageMeta: res.blokPageMeta || [],
       stats: res.stats,
+      directoryData: res.directoryData || null,
     };
+
+    if (currentOutputs.directoryData) {
+      quickCard.classList.remove("hidden");
+    } else {
+      quickCard.classList.add("hidden");
+    }
 
     const st = res.stats;
     dateBadgeEl.textContent = `Liste Tarihi: ${st.dateBadge}`;
@@ -361,6 +389,7 @@
         firmsFilename: res.firmsFilename,
         blokFilename: res.blokFilename,
         stats: res.stats,
+        directoryData: res.directoryData || null,
       });
 
       populateResultsUI(res, diff);
@@ -413,6 +442,7 @@
     viewerSearchClear.style.display = "none";
     viewerHitsBar.innerHTML = "";
     viewerHitsBar.classList.add("hidden");
+    viewerZoomIdx = 0;
 
     viewerModal.classList.remove("hidden");
     document.body.style.overflow = "hidden";
@@ -439,6 +469,8 @@
     viewerPageSelect.value = String(pNum);
     viewerPrevBtn.disabled = pNum <= 1;
     viewerNextBtn.disabled = pNum >= viewerTotalPages;
+    viewerZoomOutBtn.disabled = viewerZoomIdx <= 0;
+    viewerZoomInBtn.disabled = viewerZoomIdx >= ZOOM_LEVELS.length - 1;
 
     // Highlight active search chip if present
     viewerHitsBar.querySelectorAll(".hit-chip").forEach((btn) => {
@@ -452,7 +484,11 @@
 
     const page = await viewerPdfDoc.getPage(pNum);
     const dpr = Math.min(2.25, Math.max(1.5, window.devicePixelRatio || 1.5));
-    const stageWidth = Math.min(595, Math.max(320, (viewerBody.clientWidth || 380) - 12));
+    const baseWidth = Math.min(595, Math.max(320, (viewerBody.clientWidth || 380) - 12));
+    const zoomFactor = ZOOM_LEVELS[viewerZoomIdx] || 1.0;
+    const stageWidth = baseWidth * zoomFactor;
+    viewerBody.style.alignItems = zoomFactor > 1.05 ? "flex-start" : "center";
+
     const cssScale = stageWidth / PW;
     const renderViewport = page.getViewport({ scale: cssScale * dpr });
 
@@ -460,6 +496,7 @@
     viewerCanvas.height = Math.floor(renderViewport.height);
     viewerCanvas.style.width = `${Math.floor(PW * cssScale)}px`;
     viewerCanvas.style.height = `${Math.floor(PH * cssScale)}px`;
+    pageStage.style.maxWidth = "none";
     pageStage.style.width = `${Math.floor(PW * cssScale)}px`;
     pageStage.style.height = `${Math.floor(PH * cssScale)}px`;
 
@@ -575,6 +612,18 @@
   viewerHomeBtn.addEventListener("click", () => renderViewerPage(1, null));
   viewerPrevBtn.addEventListener("click", () => renderViewerPage(viewerCurPage - 1, null));
   viewerNextBtn.addEventListener("click", () => renderViewerPage(viewerCurPage + 1, null));
+  viewerZoomOutBtn.addEventListener("click", () => {
+    if (viewerZoomIdx > 0) {
+      viewerZoomIdx -= 1;
+      renderViewerPage(viewerCurPage, null);
+    }
+  });
+  viewerZoomInBtn.addEventListener("click", () => {
+    if (viewerZoomIdx < ZOOM_LEVELS.length - 1) {
+      viewerZoomIdx += 1;
+      renderViewerPage(viewerCurPage, null);
+    }
+  });
   viewerPageSelect.addEventListener("change", () => renderViewerPage(Number(viewerPageSelect.value), null));
   viewerCloseBtn.addEventListener("click", () => closeInteractiveViewer());
   viewerSearchInput.addEventListener("input", () => runViewerSearch());
@@ -582,6 +631,381 @@
     viewerSearchInput.value = "";
     runViewerSearch();
     viewerSearchInput.focus();
+  });
+
+  // ---------------- NATIVE QUICK SEARCH & LIST MODAL ----------------
+
+  function matchesQuery(haystackRaw, qNorm, tokens, qCompact) {
+    if (!qNorm) return true;
+    const hNorm = window.KoruConverter.toAsciiLower(haystackRaw);
+    const hCompact = hNorm.replace(/[\s/.-]+/g, "");
+    if (qCompact.length >= 2 && hCompact.includes(qCompact)) return true;
+    return tokens.every((t) => {
+      const tc = t.replace(/[\s/.-]+/g, "");
+      return hNorm.includes(t) || (tc && hCompact.includes(tc));
+    });
+  }
+
+  function makeEl(tag, cls, text) {
+    const el = document.createElement(tag);
+    if (cls) el.className = cls;
+    if (text != null) el.textContent = String(text);
+    return el;
+  }
+
+  function openQuickModal() {
+    if (!currentOutputs || !currentOutputs.directoryData) return;
+    const dd = currentOutputs.directoryData;
+    quickDatePill.textContent = dd.dateBadge || "-";
+    quickSearchInput.value = "";
+    quickSearchClear.style.display = "none";
+    quickActiveTab = "groups";
+    quickPinnedTab = false;
+    quickExpandedGroups.clear();
+    quickExpandedFirms.clear();
+    quickModal.classList.remove("hidden");
+    document.body.style.overflow = "hidden";
+    renderQuickModal();
+  }
+
+  function closeQuickModal() {
+    quickModal.classList.add("hidden");
+    document.body.style.overflow = "";
+  }
+
+  function jumpToGroupInQuick(label) {
+    quickSearchInput.value = "";
+    quickSearchClear.style.display = "none";
+    quickActiveTab = "groups";
+    quickPinnedTab = true;
+    quickExpandedGroups.clear();
+    quickExpandedGroups.add(label);
+    renderQuickModal();
+    requestAnimationFrame(() => {
+      const target = quickBody.querySelector(`[data-group-label="${CSS.escape(label)}"]`);
+      if (target) {
+        target.scrollIntoView({ behavior: "smooth", block: "start" });
+      }
+    });
+  }
+
+  function renderQuickModal() {
+    if (!currentOutputs || !currentOutputs.directoryData) return;
+    const dd = currentOutputs.directoryData;
+    const rawQ = quickSearchInput.value.trim();
+    quickSearchClear.style.display = rawQ ? "block" : "none";
+
+    const qNorm = rawQ ? window.KoruConverter.toAsciiLower(rawQ) : "";
+    const tokens = qNorm ? qNorm.split(/\s+/).filter(Boolean) : [];
+    const qCompact = qNorm ? qNorm.replace(/[\s/.-]+/g, "") : "";
+    const isSearching = qNorm.length >= 2;
+
+    const matchStr = (txt) => (!isSearching ? true : matchesQuery(txt, qNorm, tokens, qCompact));
+
+    // Filter across all 4 tabs
+    const matchedGroups = (dd.groups || []).filter((g) => {
+      if (!isSearching) return true;
+      const itemTxt = g.items.map((it) => `${it.c0} ${it.c1} ${it.c2} ${it.c3}`).join(" ");
+      const hay = `${g.label} ${g.owner} ${g.shortcuts.join(" ")} ${g.plates.join(" ")} ${itemTxt}`;
+      return matchStr(hay);
+    });
+
+    const matchedPlates = (dd.plates || []).filter((p) => {
+      if (!isSearching) return true;
+      const [sp, cp, lbl, own] = p;
+      return matchStr(`${sp} ${cp} ${lbl} ${own}`);
+    });
+
+    const matchedFirms = [];
+    for (const f of dd.firms || []) {
+      if (!isSearching) {
+        matchedFirms.push({ type: "firm", obj: f, matchedEmps: f.employees });
+      } else {
+        const firmHit = matchStr(f.name);
+        const empHits = f.employees.filter((e) => matchStr(`${e.name} ${f.name} ${e.info}`));
+        if (firmHit || empHits.length > 0) {
+          matchedFirms.push({ type: "firm", obj: f, matchedEmps: firmHit ? f.employees : empHits });
+        }
+      }
+    }
+    const matchedWa = (dd.p4Whatsapp || []).filter((w) =>
+      matchStr(`özel whatsapp mayarc ${w.c0} ${w.c1} ${w.c2} ${w.c3} ${w.plates.join(" ")}`)
+    );
+    const matchedP13 = [];
+    for (const sec of dd.p13Sections || []) {
+      const titleHit = matchStr(sec.title);
+      const rows = !isSearching || titleHit
+        ? sec.rows
+        : sec.rows.filter((r) => matchStr(`${sec.title} ${r.name} ${r.info}`));
+      if (rows.length) matchedP13.push({ type: "p13", title: sec.title, rows });
+    }
+    const firmsTabCount =
+      matchedFirms.length +
+      (matchedWa.length ? 1 : 0) +
+      matchedP13.length;
+
+    const groupSetWithNotif = new Set((dd.groups || []).map((g) => g.label));
+    const matchedOturum = (dd.oturum || []).filter(([name, blk, d]) => {
+      if (!isSearching) return true;
+      const code = `B${blk}/D${d}`;
+      return matchStr(`${code} ${blk}/${d} ${blk}-${d} b${blk}d${d} ${name}`);
+    });
+
+    const counts = {
+      groups: matchedGroups.length,
+      plates: matchedPlates.length,
+      firms: firmsTabCount,
+      oturum: matchedOturum.length,
+    };
+
+    if (isSearching && !quickPinnedTab && counts[quickActiveTab] === 0) {
+      const order = ["groups", "plates", "firms", "oturum"];
+      const firstHitTab = order.find((t) => counts[t] > 0);
+      if (firstHitTab) quickActiveTab = firstHitTab;
+    }
+
+    const tabLabels = {
+      groups: `🏠 Daire (${counts.groups})`,
+      plates: `🚗 Plaka (${counts.plates})`,
+      firms: `🏢 Firma (${counts.firms})`,
+      oturum: `📋 Oturum (${counts.oturum})`,
+    };
+    quickTabsEl.querySelectorAll(".q-tab").forEach((btn) => {
+      const t = btn.dataset.tab;
+      btn.textContent = tabLabels[t] || t;
+      btn.classList.toggle("active", t === quickActiveTab);
+    });
+
+    quickBody.innerHTML = "";
+    quickBody.scrollTop = 0;
+
+    if (quickActiveTab === "groups") {
+      if (!matchedGroups.length) {
+        quickBody.appendChild(makeEl("div", "q-empty", "Eşleşen daire bildirimi bulunamadı."));
+        return;
+      }
+      const autoExpand = isSearching && matchedGroups.length <= 3;
+      for (const g of matchedGroups) {
+        const card = makeEl("div", "q-card" + (g.label === "B6/D3" ? " highlight" : ""));
+        card.dataset.groupLabel = g.label;
+        const isOpen = autoExpand || quickExpandedGroups.has(g.label);
+
+        const headBtn = makeEl("button", "q-card-head");
+        headBtn.type = "button";
+        const badgeLbl = g.label.includes("Genel") ? "Genel" : (g.label.includes("Çoklu") ? "Çoklu" : g.label);
+        headBtn.appendChild(makeEl("span", "q-badge" + (g.label === "B6/D3" ? " amber" : ""), badgeLbl));
+
+        const info = makeEl("div", "q-head-info");
+        info.appendChild(makeEl("div", "q-head-title", g.owner || g.label));
+        const subParts = [`${g.count} Bildirim`];
+        if (g.plates.length) subParts.push(`${g.plates.length} Plaka`);
+        if (g.label.includes("Çoklu") || g.label.includes("Genel")) subParts.push(g.label);
+        info.appendChild(makeEl("div", "q-head-sub", subParts.join(" • ")));
+        headBtn.appendChild(info);
+        headBtn.appendChild(makeEl("span", "q-chev", isOpen ? "▲" : "▼"));
+        card.appendChild(headBtn);
+
+        const detail = makeEl("div", "q-card-detail" + (isOpen ? "" : " hidden"));
+        if (isOpen) {
+          populateGroupDetail(detail, g);
+        }
+        headBtn.addEventListener("click", () => {
+          if (quickExpandedGroups.has(g.label)) {
+            quickExpandedGroups.delete(g.label);
+          } else {
+            quickExpandedGroups.add(g.label);
+          }
+          renderQuickModal();
+        });
+        card.appendChild(detail);
+        quickBody.appendChild(card);
+      }
+    } else if (quickActiveTab === "plates") {
+      if (!matchedPlates.length) {
+        quickBody.appendChild(makeEl("div", "q-empty", "Eşleşen plaka bulunamadı."));
+        return;
+      }
+      for (const [sp, cp, lbl, own] of matchedPlates) {
+        const btn = makeEl("button", "q-row-btn");
+        btn.type = "button";
+        const left = makeEl("div", "q-head-info");
+        left.appendChild(makeEl("div", "q-head-title", `${sp}  (${cp})`));
+        left.appendChild(makeEl("div", "q-head-sub", `${lbl.replace(" (Çoklu)", "")} • ${own || "-"}`));
+        btn.appendChild(left);
+        btn.appendChild(makeEl("span", "q-badge", "Aç →"));
+        btn.addEventListener("click", () => jumpToGroupInQuick(lbl));
+        quickBody.appendChild(btn);
+      }
+    } else if (quickActiveTab === "firms") {
+      if (firmsTabCount === 0) {
+        quickBody.appendChild(makeEl("div", "q-empty", "Eşleşen firma veya personel bulunamadı."));
+        return;
+      }
+      const autoExpand = isSearching && firmsTabCount <= 4;
+
+      if (matchedWa.length) {
+        const waKey = "__WA__";
+        const isOpen = autoExpand || isSearching || quickExpandedFirms.has(waKey);
+        const card = makeEl("div", "q-card highlight");
+        const headBtn = makeEl("button", "q-card-head");
+        headBtn.type = "button";
+        headBtn.appendChild(makeEl("span", "q-badge amber", "ÖZEL İZİN"));
+        const info = makeEl("div", "q-head-info");
+        info.appendChild(makeEl("div", "q-head-title", "Parsel 4 WhatsApp Onaylı İzinler"));
+        info.appendChild(makeEl("div", "q-head-sub", `${matchedWa.length} Özel Kayıt / Plaka`));
+        headBtn.appendChild(info);
+        headBtn.appendChild(makeEl("span", "q-chev", isOpen ? "▲" : "▼"));
+        card.appendChild(headBtn);
+        if (isOpen) {
+          const det = makeEl("div", "q-card-detail");
+          for (const nt of matchedWa) {
+            const box = makeEl("div", "q-notif yellow");
+            box.textContent = nt.c0 || "";
+            const mParts = [nt.c1, nt.c2, nt.c3, `Orij. S.${nt.page}`].filter(Boolean);
+            const metaDiv = makeEl("div", "q-notif-meta", mParts.join(" • "));
+            box.appendChild(metaDiv);
+            det.appendChild(box);
+          }
+          card.appendChild(det);
+        }
+        headBtn.addEventListener("click", () => {
+          quickExpandedFirms.has(waKey) ? quickExpandedFirms.delete(waKey) : quickExpandedFirms.add(waKey);
+          renderQuickModal();
+        });
+        quickBody.appendChild(card);
+      }
+
+      for (const { obj: f, matchedEmps } of matchedFirms) {
+        const key = `F:${f.name}`;
+        const isOpen = autoExpand || quickExpandedFirms.has(key);
+        const card = makeEl("div", "q-card" + (f.isNew ? " highlight" : ""));
+        const headBtn = makeEl("button", "q-card-head");
+        headBtn.type = "button";
+        headBtn.appendChild(makeEl("span", "q-badge" + (f.isNew ? " amber" : ""), f.name.slice(0, 12)));
+        const info = makeEl("div", "q-head-info");
+        info.appendChild(makeEl("div", "q-head-title", f.name));
+        info.appendChild(makeEl("div", "q-head-sub", `${matchedEmps.length} Çalışan` + (isSearching && matchedEmps.length < f.employees.length ? ` (Toplam ${f.employees.length})` : "")));
+        headBtn.appendChild(info);
+        headBtn.appendChild(makeEl("span", "q-chev", isOpen ? "▲" : "▼"));
+        card.appendChild(headBtn);
+        if (isOpen) {
+          const det = makeEl("div", "q-card-detail");
+          for (let i = 0; i < matchedEmps.length; i++) {
+            const e = matchedEmps[i];
+            const row = makeEl("div", "q-emp-row");
+            const left = makeEl("div");
+            left.appendChild(makeEl("strong", "", `${i + 1}. ${e.name}`));
+            if (e.info) left.appendChild(makeEl("div", "q-head-sub", e.info));
+            row.appendChild(left);
+            row.appendChild(makeEl("span", "q-head-sub", `S.${e.page}`));
+            det.appendChild(row);
+          }
+          card.appendChild(det);
+        }
+        headBtn.addEventListener("click", () => {
+          quickExpandedFirms.has(key) ? quickExpandedFirms.delete(key) : quickExpandedFirms.add(key);
+          renderQuickModal();
+        });
+        quickBody.appendChild(card);
+      }
+
+      for (const sec of matchedP13) {
+        const key = `P:${sec.title}`;
+        const isOpen = autoExpand || quickExpandedFirms.has(key);
+        const card = makeEl("div", "q-card");
+        const headBtn = makeEl("button", "q-card-head");
+        headBtn.type = "button";
+        headBtn.appendChild(makeEl("span", "q-badge green", "MESA/KPT"));
+        const info = makeEl("div", "q-head-info");
+        info.appendChild(makeEl("div", "q-head-title", sec.title));
+        info.appendChild(makeEl("div", "q-head-sub", `${sec.rows.length} Kayıt`));
+        headBtn.appendChild(info);
+        headBtn.appendChild(makeEl("span", "q-chev", isOpen ? "▲" : "▼"));
+        card.appendChild(headBtn);
+        if (isOpen) {
+          const det = makeEl("div", "q-card-detail");
+          for (let i = 0; i < sec.rows.length; i++) {
+            const r = sec.rows[i];
+            const row = makeEl("div", "q-emp-row");
+            const left = makeEl("div");
+            left.appendChild(makeEl("strong", "", `${i + 1}. ${r.name}`));
+            if (r.info) left.appendChild(makeEl("div", "q-head-sub", r.info));
+            row.appendChild(left);
+            row.appendChild(makeEl("span", "q-head-sub", `S.${r.page}`));
+            det.appendChild(row);
+          }
+          card.appendChild(det);
+        }
+        headBtn.addEventListener("click", () => {
+          quickExpandedFirms.has(key) ? quickExpandedFirms.delete(key) : quickExpandedFirms.add(key);
+          renderQuickModal();
+        });
+        quickBody.appendChild(card);
+      }
+    } else if (quickActiveTab === "oturum") {
+      if (!matchedOturum.length) {
+        quickBody.appendChild(makeEl("div", "q-empty", "Eşleşen oturum kaydı bulunamadı."));
+        return;
+      }
+      for (const [name, blk, d] of matchedOturum) {
+        const code = `B${blk}/D${d}`;
+        const hasNotif = groupSetWithNotif.has(code);
+        const row = makeEl(hasNotif ? "button" : "div", "q-row-btn" + (code === "B6/D3" ? " highlight" : ""));
+        if (hasNotif) row.type = "button";
+        const left = makeEl("div", "q-head-info");
+        left.appendChild(makeEl("div", "q-head-title", name || "-"));
+        left.appendChild(makeEl("div", "q-head-sub", `Blok ${blk}, Daire ${d} (${blk}/${d})`));
+        row.appendChild(left);
+        row.appendChild(makeEl("span", "q-badge" + (hasNotif ? "" : " green"), hasNotif ? `${code} →` : code));
+        if (hasNotif) {
+          row.addEventListener("click", () => jumpToGroupInQuick(code));
+        }
+        quickBody.appendChild(row);
+      }
+    }
+  }
+
+  function populateGroupDetail(container, g) {
+    if (g.plates && g.plates.length) {
+      const pRow = makeEl("div", "q-plate-row");
+      for (const pl of g.plates) {
+        pRow.appendChild(makeEl("span", "q-plate-chip", `🚗 ${pl}`));
+      }
+      container.appendChild(pRow);
+    }
+    for (const it of g.items) {
+      const cls = "q-notif" + (it.fill === "yellow" ? " yellow" : (it.fill === "orange" ? " orange" : ""));
+      const box = makeEl("div", cls);
+      box.textContent = it.c0 || "";
+      const pStr = it.pages && it.pages.length
+        ? (it.pages.length > 1 ? `Orij. S.${it.pages[0]}-${it.pages[it.pages.length - 1]}` : `Orij. S.${it.pages[0]}`)
+        : "";
+      const mParts = [it.c1, it.c2, it.c3, pStr].filter(Boolean);
+      if (mParts.length) {
+        box.appendChild(makeEl("div", "q-notif-meta", mParts.join(" • ")));
+      }
+      container.appendChild(box);
+    }
+  }
+
+  openQuickBtn.addEventListener("click", () => openQuickModal());
+  quickCloseBtn.addEventListener("click", () => closeQuickModal());
+  quickSearchInput.addEventListener("input", () => {
+    quickPinnedTab = false;
+    renderQuickModal();
+  });
+  quickSearchClear.addEventListener("click", () => {
+    quickSearchInput.value = "";
+    quickPinnedTab = false;
+    renderQuickModal();
+    quickSearchInput.focus();
+  });
+  quickTabsEl.querySelectorAll(".q-tab").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      quickActiveTab = btn.dataset.tab;
+      quickPinnedTab = true;
+      renderQuickModal();
+    });
   });
 
   // ---------------- FILE INPUT & ACTIONS ----------------

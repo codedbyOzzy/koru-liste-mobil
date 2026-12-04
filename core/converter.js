@@ -15,7 +15,10 @@
   const ALLOWED_MULTI_LABELS = new Set([
     "B7/D3 & B9/D3 (Çoklu)",
     "B6/D12 - B14/D1 - B15/D2 (Çoklu)",
+    "B6/D12 & B14/D1 (Çoklu)",
+    "B14/D1 - B15/D2 (Çoklu)",
     "B7/D13 & B16/D11 (Çoklu)",
+    "B9/D23 & B15/D11-15-23 (Çoklu)",
     "Genel / Blok Belirtilmemiş",
   ]);
 
@@ -43,6 +46,156 @@
     "Î": "I", "î": "i",
     "Û": "U", "û": "u",
   };
+
+  function toTurkishLower(text) {
+    if (!text) return "";
+    return String(text)
+      .replace(/I\u0307/g, "i")
+      .replace(/İ/g, "i")
+      .replace(/I/g, "ı")
+      .replace(/Ç/g, "ç")
+      .replace(/Ğ/g, "ğ")
+      .replace(/Ö/g, "ö")
+      .replace(/Ş/g, "ş")
+      .replace(/Ü/g, "ü")
+      .replace(/Â/g, "â")
+      .replace(/Î/g, "î")
+      .replace(/Û/g, "û")
+      .toLowerCase()
+      .replace(/[\u0300-\u036f]/g, "")
+      .replace(/[\u2010\u2013\u2014\u2015]/g, "-")
+      .replace(/\u00a0/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+  }
+
+  function toTurkishUpper(text) {
+    if (!text) return "";
+    return String(text)
+      .replace(/i\u0307/g, "İ")
+      .replace(/i/g, "İ")
+      .replace(/ı/g, "I")
+      .replace(/ç/g, "Ç")
+      .replace(/ğ/g, "Ğ")
+      .replace(/ö/g, "Ö")
+      .replace(/ş/g, "Ş")
+      .replace(/ü/g, "Ü")
+      .toUpperCase()
+      .replace(/[\u0300-\u036f]/g, "")
+      .replace(/\u00a0/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+  }
+
+  function buildTurkishSearchVariants(rawText) {
+    const low = toTurkishLower(rawText);
+    if (!low) return "";
+    // Title-cased full string handles Android auto-capitalization (e.g., "Atilla Özpınar", "Üçay")
+    const titleFull = low.replace(/(^|\s|[/\-.,(])([a-zçğıöşü])/g, (all, sep, ch) => {
+      const up = ch === "i" ? "İ" : (ch === "ı" ? "I" : toTurkishUpper(ch));
+      return sep + up;
+    });
+    // Uppercase tokens containing Turkish letters ensure ALL-CAPS search also hits mixed-case entries
+    const upTokens = [];
+    const seenUp = new Set();
+    const trWordRe = /[a-zçğıöşü]{2,}/g;
+    let m;
+    while ((m = trWordRe.exec(low)) !== null) {
+      const w = m[0];
+      if (!/[çğıöşü]/.test(w) && w[0] !== "i") continue;
+      const uw = toTurkishUpper(w);
+      if (!seenUp.has(uw)) {
+        seenUp.add(uw);
+        upTokens.push(uw);
+      }
+    }
+    const combined = titleFull !== low ? `${low} | ${titleFull}` : low;
+    return sanitizeForRoboto(upTokens.length ? `${combined} | ${upTokens.join(" ")}` : combined);
+  }
+
+  function sanitizeForRoboto(text) {
+    if (text == null) return "";
+    return String(text)
+      .replace(/\r/g, "")
+      .replace(/[\t\u00a0\u2002-\u200a\u202f\u205f]/g, " ")
+      .replace(/[\x00-\x09\x0b\x0c\x0e-\x1f\x7f\u200b-\u200f\ufeff]/g, "")
+      .replace(/[\u2018\u2019]/g, "'")
+      .replace(/[\u201c\u201d]/g, '"')
+      .replace(/[\u2010-\u2015]/g, "-")
+      .replace(/\u2026/g, "...")
+      .replace(/I\u0307/g, "İ")
+      .replace(/i\u0307/g, "i")
+      .replace(/[\u0300-\u036f]/g, "")
+      .replace(/[^\n\x20-\x7e\u00a1-\u024f\u2010-\u2026\u20a0-\u20cf]/g, " ")
+      .replace(/[ ]{2,}/g, " ");
+  }
+
+  function safeMeasureWidth(font, text, size) {
+    try {
+      return font.widthOfTextAtSize(text, size);
+    } catch (_) {
+      return text.length * size * 0.52;
+    }
+  }
+
+  function wrapTextLines(text, font, fontSize, maxWidth) {
+    const clean = sanitizeForRoboto(text);
+    if (!clean.trim()) return [];
+    const out = [];
+    const paras = clean.split("\n");
+    for (const para of paras) {
+      const pTrim = para.trim();
+      if (!pTrim) {
+        if (out.length && out[out.length - 1] !== "") out.push("");
+        continue;
+      }
+      const words = pTrim.split(/\s+/);
+      let line = "";
+      for (const word of words) {
+        if (!line) {
+          if (safeMeasureWidth(font, word, fontSize) <= maxWidth) {
+            line = word;
+          } else {
+            // Split oversized token gracefully
+            let chunk = "";
+            for (const ch of word) {
+              if (chunk && safeMeasureWidth(font, chunk + ch, fontSize) > maxWidth) {
+                out.push(chunk);
+                chunk = ch;
+              } else {
+                chunk += ch;
+              }
+            }
+            line = chunk;
+          }
+        } else {
+          const cand = line + " " + word;
+          if (safeMeasureWidth(font, cand, fontSize) <= maxWidth) {
+            line = cand;
+          } else {
+            out.push(line);
+            if (safeMeasureWidth(font, word, fontSize) <= maxWidth) {
+              line = word;
+            } else {
+              let chunk = "";
+              for (const ch of word) {
+                if (chunk && safeMeasureWidth(font, chunk + ch, fontSize) > maxWidth) {
+                  out.push(chunk);
+                  chunk = ch;
+                } else {
+                  chunk += ch;
+                }
+              }
+              line = chunk;
+            }
+          }
+        }
+      }
+      if (line) out.push(line);
+    }
+    while (out.length && out[out.length - 1] === "") out.pop();
+    return out;
+  }
 
   function toAsciiLower(text) {
     if (!text) return "";
@@ -372,6 +525,7 @@
 
   function detectSections(pagesMeta) {
     let p4Page = null, p4Y = null;
+    let p4ExtraPage = null, p4ExtraY = null;
     let mailPage = null, mailY = null;
     let oturumPage = null, oturumY = null;
 
@@ -379,9 +533,14 @@
       for (const ln of pagesMeta[i].lines) {
         const lineText = ln.map((w) => w.text).join(" ");
         const norm = toAsciiLower(lineText);
-        if (p4Page === null && norm.includes("parsel 4 calisan firmalar")) {
-          p4Page = i;
-          p4Y = ln[0].y0;
+        if (norm.includes("parsel 4 calisan firmalar")) {
+          if (p4Page === null) {
+            p4Page = i;
+            p4Y = ln[0].y0;
+          } else if (mailPage === null) {
+            p4ExtraPage = i;
+            p4ExtraY = ln[0].y0;
+          }
         }
         if (mailPage === null && norm.includes("mail bildirimleri")) {
           mailPage = i;
@@ -404,22 +563,23 @@
     const mailHdrBars = mBars.filter((b) => b[0] - 2.0 <= mailY && mailY <= b[1] + 2.0);
     let mailHdrBar = mailHdrBars[0];
     if (!mailHdrBar) {
-      // Fallback if header sits just under/at yellow or gray boundary
       mailHdrBar = [mailY - 2.0, mailY + 9.0];
     }
 
-    return { p4Page, p4Y, mailPage, mailY, mailHdrBar, oturumPage, oturumY };
+    return { p4Page, p4Y, p4ExtraPage, p4ExtraY, mailPage, mailY, mailHdrBar, oturumPage, oturumY };
   }
 
   function extractParsel4Firms(pagesMeta, secInfo) {
     const firms = new Map();
-    const { p4Page, p4Y, mailPage, mailHdrBar } = secInfo;
+    const { p4Page, p4Y, p4ExtraPage, p4ExtraY, mailPage, mailHdrBar } = secInfo;
+    const endPage = p4ExtraPage !== null ? p4ExtraPage : mailPage;
     const mailBarY0 = mailHdrBar[0];
 
-    for (let pIdx = p4Page; pIdx <= mailPage; pIdx++) {
+    for (let pIdx = p4Page; pIdx <= endPage; pIdx++) {
       for (const ln of pagesMeta[pIdx].lines) {
         const y = ln[0].y0;
         if (pIdx === p4Page && y < p4Y + 8.5) continue;
+        if (p4ExtraPage !== null && pIdx === p4ExtraPage && y >= p4ExtraY - 1.0) continue;
         if (pIdx === mailPage && y >= mailBarY0 - 1.0) continue;
 
         const c0 = ln.filter((w) => w.xc < 258.2).map((w) => w.text).join(" ");
@@ -447,6 +607,51 @@
       }
     }
     return firms;
+  }
+
+  function extractParsel4WhatsappNotices(pagesMeta, secInfo) {
+    const { p4ExtraPage, p4ExtraY, mailPage, mailHdrBar } = secInfo;
+    if (p4ExtraPage === null) return [];
+
+    const notices = [];
+    for (let pIdx = p4ExtraPage; pIdx <= mailPage; pIdx++) {
+      const meta = pagesMeta[pIdx];
+      const grayBars = meta.grayBars;
+      const words = meta.words;
+
+      const startY = pIdx === p4ExtraPage ? p4ExtraY + 8.5 : 54.5;
+      const endLimitY = pIdx === mailPage ? mailHdrBar[0] - 0.5 : meta.height - 53.0;
+      const bars = grayBars.filter((b) => b[0] > startY - 0.5 && b[1] <= endLimitY + 2.0);
+
+      let curY = startY;
+      const regions = [];
+      for (const [by0, by1] of bars) {
+        if (by0 > curY + 2.0) regions.push([curY, by0]);
+        curY = by1;
+      }
+      if (endLimitY > curY + 3.0) {
+        regions.push([curY, endLimitY]);
+      }
+
+      for (const [ry0, ry1] of regions) {
+        const regWords = words.filter((w) => w.yc >= ry0 - 0.5 && w.yc <= ry1 + 0.5);
+        if (!regWords.length) continue;
+        const c0 = reconstructCol(regWords.filter((w) => w.xc < 258.2));
+        const c1 = reconstructCol(regWords.filter((w) => w.xc >= 258.2 && w.xc < 353.0));
+        const c2 = reconstructCol(regWords.filter((w) => w.xc >= 353.0 && w.xc < 416.2));
+        const c3 = reconstructCol(regWords.filter((w) => w.xc >= 416.2));
+        if (!c0 && !c1 && !c2 && !c3) continue;
+        notices.push({
+          c0,
+          c1,
+          c2,
+          c3,
+          plates: extractPlates(`${c0} ${c1} ${c2} ${c3}`),
+          page: pIdx + 1,
+        });
+      }
+    }
+    return notices;
   }
 
   function extractPages13Sections(pagesMeta, secInfo) {
@@ -508,14 +713,79 @@
   function extractOturumListesi(pagesMeta, secInfo) {
     const rows = [];
     for (let pIdx = secInfo.oturumPage; pIdx < pagesMeta.length; pIdx++) {
-      for (const ln of pagesMeta[pIdx].lines) {
-        if (pIdx === secInfo.oturumPage && ln[0].y0 <= secInfo.oturumY + 18.0) continue;
-        const c0 = ln.filter((w) => w.xc < 258.0).map((w) => w.text).join(" ");
-        const c1 = ln.filter((w) => w.xc >= 258.0 && w.xc < 353.0).map((w) => w.text).join(" ");
-        const c2 = ln.filter((w) => w.xc >= 353.0 && w.xc < 417.0).map((w) => w.text).join(" ");
-        if (c1 || c2) {
-          rows.push([c0, c1, c2]);
+      const words = pagesMeta[pIdx].words.filter((w) => {
+        if (pIdx === secInfo.oturumPage && w.y0 <= secInfo.oturumY + 18.0) return false;
+        return true;
+      });
+      if (!words.length) continue;
+
+      // Group words into tight visual lines independently for c0 vs c1/c2
+      const buildColLines = (colWords) => {
+        const sorted = [...colWords].sort((a, b) => (a.y0 - b.y0) || (a.x0 - b.x0));
+        const cls = [];
+        for (const w of sorted) {
+          if (!cls.length || Math.abs(w.yc - cls[cls.length - 1].yc) > 3.5) {
+            cls.push({ yc: w.yc, words: [w] });
+          } else {
+            const last = cls[cls.length - 1];
+            last.words.push(w);
+            last.yc = last.words.reduce((acc, x) => acc + x.yc, 0) / last.words.length;
+          }
         }
+        return cls.map((c) => ({
+          yc: c.yc,
+          text: c.words.sort((a, b) => a.x0 - b.x0).map((x) => x.text).join(" "),
+        }));
+      };
+
+      const numWords = words.filter((w) => w.xc >= 258.0 && w.xc < 417.0);
+      const anchorLines = buildColLines(numWords);
+      const anchors = [];
+      for (const lnWords of anchorLines.map((_, idx) => idx)) {
+        const lineYc = anchorLines[lnWords].yc;
+        const rowNumWords = numWords.filter((w) => Math.abs(w.yc - lineYc) <= 3.5);
+        const c1 = rowNumWords.filter((w) => w.xc >= 258.0 && w.xc < 353.0).sort((a, b) => a.x0 - b.x0).map((w) => w.text).join(" ");
+        const c2 = rowNumWords.filter((w) => w.xc >= 353.0 && w.xc < 417.0).sort((a, b) => a.x0 - b.x0).map((w) => w.text).join(" ");
+        if (/^\d+$/.test(c1) && /^\d+$/.test(c2)) {
+          anchors.push({ yc: lineYc, c1, c2, c0Lines: [] });
+        }
+      }
+      if (!anchors.length) continue;
+
+      const c0Lines = buildColLines(words.filter((w) => w.xc < 258.0)).filter(
+        (cl) => !/^(?:isim\s+soyisim|koru\s+oturum\s+listesi)/i.test(toAsciiLower(cl.text))
+      );
+
+      for (const cl of c0Lines) {
+        let bestIdx = -1;
+        let bestDist = Infinity;
+        for (let aIdx = 0; aIdx < anchors.length; aIdx++) {
+          const d = Math.abs(cl.yc - anchors[aIdx].yc);
+          if (d < bestDist) {
+            bestDist = d;
+            bestIdx = aIdx;
+          }
+        }
+        if (bestIdx >= 0 && bestDist <= 14.0) {
+          anchors[bestIdx].c0Lines.push(cl.text);
+        }
+      }
+
+      for (const anc of anchors) {
+        let name = "";
+        if (anc.c0Lines.length === 1) {
+          name = anc.c0Lines[0];
+        } else if (anc.c0Lines.length > 1) {
+          name = anc.c0Lines[0];
+          for (let k = 1; k < anc.c0Lines.length; k++) {
+            const prevW = anc.c0Lines[k - 1].split(/\s+/).length;
+            const curLine = anc.c0Lines[k];
+            const curW = curLine.split(/\s+/).length;
+            const isSeparatePerson = prevW <= 4 && curW <= 4 && /^[A-ZÇĞİÖŞÜ]/.test(curLine);
+            name += (isSeparatePerson ? " / " : " ") + curLine;
+          }
+        }
+        rows.push([name.trim(), anc.c1, anc.c2]);
       }
     }
     return rows;
@@ -632,17 +902,20 @@
       }
     }
 
-    // Dynamic cross-page merge: merge iff next page does NOT start with a gray bar
+    // Dynamic cross-page merge: merge across multiple consecutive pages iff next page does NOT start with a gray bar
     const records = [];
     let i = 0;
     while (i < rawSlices.length) {
       const s = rawSlices[i];
       const parts = [s];
-      if (!s.hasBar && i + 1 < rawSlices.length) {
+      while (!parts[parts.length - 1].hasBar && i + 1 < rawSlices.length) {
+        const prev = parts[parts.length - 1];
         const nxt = rawSlices[i + 1];
-        if (nxt.pIdx === s.pIdx + 1 && !pageTopBar[nxt.pIdx]) {
+        if (nxt.pIdx === prev.pIdx + 1 && !pageTopBar[nxt.pIdx]) {
           parts.push(nxt);
           i += 1;
+        } else {
+          break;
         }
       }
       records.push(parts);
@@ -660,6 +933,7 @@
     const c2 = parts.map((p) => p.c2).filter(Boolean).join("\n").trim();
     const c3 = parts.map((p) => p.c3).filter(Boolean).join("\n").trim();
     const rightAll = `${c1} ${c2} ${c3}`.replace(/\s+/g, " ").trim();
+    const allAscii = toAsciiLower(`${c0Norm} ${rightAll}`);
 
     // Multi-apartment explicit rules
     if (/B10\/D6\s*(?:-|ve)\s*B8\/D3/i.test(rightAll) || c0Norm.includes("10. Blok Daire 6 ve 8. Blok Daire 3")) {
@@ -671,13 +945,21 @@
     if (rightAll.includes("B1/13ve17")) {
       return ["B1/D13ve17", [1, 13, 17]];
     }
-    if (c0Norm.includes("6-12,15-2 ve 14-1") || c0Norm.includes("15-2,14-1 ve 6-12")) {
+    if (
+      /(?:6-12\s*,\s*(?:14-1|15-2)|15-2\s*,\s*14-1\s*ve\s*6-12)/.test(c0Norm) ||
+      (/\b6-12\b/.test(c0Norm) && /\b14-1\b/.test(c0Norm) && /\b15-2\b/.test(c0Norm))
+    ) {
       return ["B6/D12 - B14/D1 - B15/D2 (Çoklu)", [91, 6, 12]];
     }
-    if (c0Norm.includes("14-1 ve 15-2 numaralı dairelerimizde")) {
-      return ["B14/D1 - B15/D2 (Çoklu)", [91, 14, 1]];
+    if (c0Norm.includes("14-1 ve 15-2 numaralı dairelerimizde") || /\b6-12\s+ve\s+14-1\b/.test(c0Norm)) {
+      return /\b6-12\b/.test(c0Norm)
+        ? ["B6/D12 & B14/D1 (Çoklu)", [91, 6, 12]]
+        : ["B14/D1 - B15/D2 (Çoklu)", [91, 14, 1]];
     }
-    if (c0Norm.includes("Blok 7 ve blok 16") && rightAll.includes("Arif Bayraktar")) {
+    if (
+      (c0Norm.includes("Blok 7 ve blok 16") || /\b7\s+blok\s+daire\s+13\s+ve\s+16\/11\b/i.test(c0Ascii)) &&
+      allAscii.includes("arif bayraktar")
+    ) {
       return ["B7/D13 & B16/D11 (Çoklu)", [91, 7, 13]];
     }
     if (c0Norm.includes("Blok -15 Daire 11-15-23")) {
@@ -696,7 +978,9 @@
     if (c0Low.includes("blok2/6")) return ["B2/D6", [2, 6, 0]];
     if (c0Norm.includes("2. Blok, daire 10") || c0Norm.includes("2. Blok daire 10")) return ["B2/D10", [2, 10, 0]];
     if (c0Norm.includes("B- Blok D:21") && rightAll.includes("Şengül Abaylı")) return ["B3/D21", [3, 21, 0]];
+    if (/\b4\/1\s+dursun\b/.test(c0Ascii)) return ["B4/D1", [4, 1, 0]];
     if (rightAll.includes("Emir Gönül")) return ["B4/D7", [4, 7, 0]];
+    if (c0Ascii.includes("leon kalma") || /\bd3\/6\b/.test(c0Ascii)) return ["B5/D6", [5, 6, 0]];
     if (c0Low.includes("blok 6 daire 8")) return ["B6/D8", [6, 8, 0]];
     if (
       c0Norm.includes("6-12 dairemizde cam montajı") ||
@@ -708,14 +992,20 @@
     if (c0Norm.includes("Mert Özlenir")) return ["B8/D12", [8, 12, 0]];
     if (c0Norm.includes("Emir Özkök")) return ["B9/D6", [9, 6, 0]];
     if (c0Norm.includes("Levent Şişman")) return ["B9/D24", [9, 24, 0]];
-    if (c0Norm.includes("Kutal Mimarlık") || (c0Norm.includes("SML Mimarlık") && c0Norm.includes("alçıpan tamir"))) {
+    if (c0Norm.includes("Kutal Mimarlık") || c0Ascii.includes("sml mimarlik")) {
       return ["B10/D7", [10, 7, 0]];
     }
-    if (c0Norm.includes("Onur Dosdoğru")) return ["B11/D9", [11, 9, 0]];
+    if (c0Ascii.includes("onur dosdogru")) return ["B11/D9", [11, 9, 0]];
     if (c0Low.includes("14-1 numaralı dairemizde")) return ["B14/D1", [14, 1, 0]];
+    if (c0Ascii.includes("ahmet vedat gulmen")) return ["B15/D3", [15, 3, 0]];
     if (c0Norm.includes("B15-5")) return ["B15/D5", [15, 5, 0]];
+    if (c0Ascii.includes("naz erdemci")) return ["B15/D21", [15, 21, 0]];
     if (c0Low.includes("16 blok 11 nolu dairemiz")) return ["B16/D11", [16, 11, 0]];
-    if (c0Norm.includes("esel.cekin@gmail.com") || (c0Norm.includes("Yağız") && c0Norm.includes("FoliStudio"))) {
+    if (
+      c0Ascii.includes("enes vatansever") ||
+      c0Norm.includes("esel.cekin@gmail.com") ||
+      (c0Norm.includes("Yağız") && c0Norm.includes("FoliStudio"))
+    ) {
       return ["B16/D19", [16, 19, 0]];
     }
 
@@ -737,12 +1027,15 @@
       }
     }
 
-    // Unique Oturum owner name fallback in c2
-    if (c2 && uniqueOwnerToCode) {
-      const c2Ascii = toAsciiLower(c2).replace(/[^a-z0-9 ]+/g, " ").replace(/\s+/g, " ").trim();
-      if (c2Ascii.length >= 6 && uniqueOwnerToCode.has(c2Ascii)) {
-        const [blk, d] = uniqueOwnerToCode.get(c2Ascii);
-        return [`B${blk}/D${d}`, [blk, d, 0]];
+    // Unique Oturum owner name fallback in c2 or c0
+    if (uniqueOwnerToCode) {
+      for (const cand of [c2, c0Norm]) {
+        if (!cand) continue;
+        const candAscii = toAsciiLower(cand).replace(/[^a-z0-9 ]+/g, " ").replace(/\s+/g, " ").trim();
+        if (candAscii.length >= 6 && uniqueOwnerToCode.has(candAscii)) {
+          const [blk, d] = uniqueOwnerToCode.get(candAscii);
+          return [`B${blk}/D${d}`, [blk, d, 0]];
+        }
       }
     }
 
@@ -751,42 +1044,43 @@
 
   // ---------------- PDF-LIB DRAWING HELPERS ----------------
 
-  function ensureHelvOnPage(page, helvFont) {
-    if (!page._koruHelvKey) {
-      page._koruHelvKey = page.node.newFontDictionary(helvFont.name, helvFont.ref);
+  function getPageFontKey(page, font) {
+    if (!page._koruFontKeys) page._koruFontKeys = new Map();
+    let fKey = page._koruFontKeys.get(font);
+    if (!fKey) {
+      fKey = page.node.newFontDictionary(font.name, font.ref);
+      page._koruFontKeys.set(font, fKey);
     }
-    return page._koruHelvKey;
+    return fKey;
   }
 
-  function insertHiddenSearchLayer(page, helvFont, rectTD, textStr, PDFLib) {
-    const asciiSafe = toPrintableAscii(textStr);
-    if (!asciiSafe) return;
-    page._koruSearch = (page._koruSearch || "") + " " + asciiSafe.toLowerCase();
-
+  function emitInvisibleBlock(page, font, rectTD, text, isAscii, PDFLib) {
+    if (!text || !text.trim()) return;
     const {
       pushGraphicsState, popGraphicsState, beginText, endText,
       moveText, setFontAndSize, setTextRenderingMode, showText, TextRenderingMode,
     } = PDFLib;
 
-    const fontKey = ensureHelvOnPage(page, helvFont);
+    const fontKey = getPageFontKey(page, font);
     const boxW = Math.max(20, rectTD.x1 - rectTD.x0);
     const boxH = Math.max(6, rectTD.y1 - rectTD.y0);
+    const words = text.trim().split(/\s+/);
 
-    let chosenFs = 1.5;
+    let chosenFs = 0.6;
     let chosenLines = [];
-    for (const fs of [4.0, 2.5, 1.5]) {
-      const maxCharsPerLine = Math.max(12, Math.floor(boxW / (fs * 0.52)));
-      const maxLines = Math.max(1, Math.floor(boxH / (fs * 1.08)));
+    for (const fs of [3.5, 2.2, 1.4, 0.9, 0.6]) {
+      const maxCharsPerLine = Math.max(14, Math.floor(boxW / (fs * 0.50)));
+      const maxLines = Math.max(1, Math.floor(boxH / (fs * 1.05)));
       const lines = [];
       let cur = "";
-      for (const word of asciiSafe.split(/\s+/)) {
+      for (const word of words) {
         if (!cur) {
-          cur = word;
+          cur = word.length > maxCharsPerLine ? word.slice(0, maxCharsPerLine) : word;
         } else if (cur.length + 1 + word.length <= maxCharsPerLine) {
           cur += " " + word;
         } else {
           lines.push(cur);
-          cur = word;
+          cur = word.length > maxCharsPerLine ? word.slice(0, maxCharsPerLine) : word;
         }
       }
       if (cur) lines.push(cur);
@@ -795,8 +1089,8 @@
       if (lines.length <= maxLines) break;
     }
 
-    const stepY = chosenFs * 1.08;
-    const startY_BU = PH - (rectTD.y0 + chosenFs + 0.5);
+    const stepY = chosenFs * 1.05;
+    const startY_BU = PH - (rectTD.y0 + chosenFs + 0.3);
     const ops = [
       pushGraphicsState(),
       setTextRenderingMode(TextRenderingMode.Invisible),
@@ -807,10 +1101,45 @@
 
     for (let i = 0; i < chosenLines.length; i++) {
       if (i > 0) ops.push(moveText(0, -stepY));
-      ops.push(showText(helvFont.encodeText(chosenLines[i])));
+      const lnStr = chosenLines[i];
+      try {
+        ops.push(showText(font.encodeText(lnStr)));
+      } catch (_) {
+        if (!isAscii) {
+          ops.push(showText(font.encodeText(toPrintableAscii(lnStr) || " ")));
+        }
+      }
     }
     ops.push(endText(), setTextRenderingMode(TextRenderingMode.Fill), popGraphicsState());
     page.pushOperators(...ops);
+  }
+
+  function insertHiddenSearchLayer(page, helvFont, fRegFont, rectTD, asciiText, trRawText, PDFLib) {
+    const asciiSafe = toPrintableAscii(asciiText);
+    const trSrc = trRawText || asciiText || "";
+    const trLow = toTurkishLower(trSrc);
+    page._koruSearch = (page._koruSearch || "") + " " + asciiSafe.toLowerCase() + " " + trLow;
+
+    const midY = rectTD.y0 + (rectTD.y1 - rectTD.y0) * 0.5;
+    if (asciiSafe) {
+      const rAscii = fRegFont && /[çğıöşü]/i.test(trLow)
+        ? { x0: rectTD.x0, y0: rectTD.y0, x1: rectTD.x1, y1: Math.max(rectTD.y0 + 3, midY) }
+        : rectTD;
+      emitInvisibleBlock(page, helvFont, rAscii, asciiSafe, true, PDFLib);
+    }
+
+    if (fRegFont && /[çğıöşü]/.test(trLow)) {
+      const trVariants = buildTurkishSearchVariants(trSrc);
+      if (trVariants) {
+        const rTr = {
+          x0: rectTD.x0,
+          y0: Math.min(rectTD.y1 - 3, midY),
+          x1: rectTD.x1,
+          y1: rectTD.y1,
+        };
+        emitInvisibleBlock(page, fRegFont, rTr, trVariants, false, PDFLib);
+      }
+    }
   }
 
   function addInternalLinkTD(outDoc, page, rectTD, targetPage, targetY_TD) {
@@ -818,7 +1147,6 @@
     const annotDict = outDoc.context.obj({
       Type: "Annot",
       Subtype: "Link",
-      P: page.ref,
       H: "I",
       F: 4,
       Rect: [
@@ -832,7 +1160,7 @@
       A: {
         Type: "Action",
         S: "GoTo",
-        D: [targetPage.ref, "XYZ", 0, destY, 0],
+        D: [targetPage.ref, "FitH", destY],
       },
     });
     page.node.addAnnot(outDoc.context.register(annotDict));
@@ -886,20 +1214,25 @@
 
   function drawTextTD(page, text, x, yBaselineTD, size, font, colorTuple, PDFLib) {
     const { rgb } = PDFLib;
-    if (!page._koruFontKeys) page._koruFontKeys = new Map();
-    let fKey = page._koruFontKeys.get(font);
-    if (!fKey) {
-      fKey = page.node.newFontDictionary(font.name, font.ref);
-      page._koruFontKeys.set(font, fKey);
-    }
+    const fKey = getPageFontKey(page, font);
     page.font = font;
     page.fontKey = fKey;
-    page.drawText(String(text), {
-      x,
-      y: PH - yBaselineTD,
-      size,
-      color: rgb(colorTuple[0], colorTuple[1], colorTuple[2]),
-    });
+    const safeStr = sanitizeForRoboto(text);
+    try {
+      page.drawText(safeStr, {
+        x,
+        y: PH - yBaselineTD,
+        size,
+        color: rgb(colorTuple[0], colorTuple[1], colorTuple[2]),
+      });
+    } catch (_) {
+      page.drawText(toPrintableAscii(safeStr), {
+        x,
+        y: PH - yBaselineTD,
+        size,
+        color: rgb(colorTuple[0], colorTuple[1], colorTuple[2]),
+      });
+    }
   }
 
   function setPdfOutlines(outDoc, items, PDFLib) {
@@ -933,7 +1266,7 @@
       const dictObj = {
         Title: PDFHexString.fromText(n.title),
         Parent: rootRef,
-        Dest: [n.page.ref, "XYZ", 0, n.yBU, null],
+        Dest: [n.page.ref, "FitH", n.yBU],
       };
       if (i > 0) dictObj.Prev = tree[i - 1].ref;
       if (i < tree.length - 1) dictObj.Next = tree[i + 1].ref;
@@ -949,7 +1282,7 @@
           const chDict = {
             Title: PDFHexString.fromText(ch.title),
             Parent: n.ref,
-            Dest: [ch.page.ref, "XYZ", 0, ch.yBU, null],
+            Dest: [ch.page.ref, "FitH", ch.yBU],
           };
           if (j > 0) chDict.Prev = n.children[j - 1].ref;
           if (j < n.children.length - 1) chDict.Next = n.children[j + 1].ref;
@@ -973,7 +1306,7 @@
 
   // ---------------- PDF BUILDERS ----------------
 
-  async function buildFirmsPdf(firmsMap, p13Sections, dateBadge, deps) {
+  async function buildFirmsPdf(firmsMap, p4WhatsappNotices, p13Sections, dateBadge, deps) {
     const { PDFLib, fontkit, fontRegularBytes, fontBoldBytes } = deps;
     const out = await PDFLib.PDFDocument.create();
     out.registerFontkit(fontkit);
@@ -985,6 +1318,7 @@
     const allEmployees = [];
     for (const fn of sortedFirmNames) allEmployees.push(...firmsMap.get(fn));
     const allEmployeesAz = [...allEmployees].sort((a, b) => compareTr(a.name, b.name));
+    const waNotices = Array.isArray(p4WhatsappNotices) ? p4WhatsappNotices : [];
 
     // Page count for Fihrist (30 firms -> 1 page; auto-spills if >30)
     const FIRST_PAGE_CARDS = 30;
@@ -1057,8 +1391,10 @@
       insertHiddenSearchLayer(
         curPage,
         fHelv,
+        fReg,
         { x0: 44.0, y0: curY + 1.0, x1: 550.0, y1: curY + HDR_H - 1.0 },
         `${toAsciiLower(fname)} ${fname}`,
+        fname,
         PDFLib
       );
       curY += HDR_H + 1.0;
@@ -1104,16 +1440,102 @@
         drawTextTD(curPage, truncText(infoTxt, 40), 358.0, curY + 11.8, infoFs, fReg, [0.2, 0.2, 0.2], PDFLib);
         drawTextTD(curPage, `S.${emp.page}`, 522.0, curY + 11.8, 8.0, fReg, [0.4, 0.45, 0.5], PDFLib);
 
+        const rowTrRaw = `${emp.name} ${emp.firm} ${infoTxt} ${emp.searchExtra || ""}`;
         insertHiddenSearchLayer(
           curPage,
           fHelv,
+          fReg,
           { x0: 44.0, y0: curY + 1.0, x1: 550.0, y1: curY + ROW_H - 1.0 },
-          `${toAsciiLower(emp.name)} ${toAsciiLower(emp.firm)} ${toAsciiLower(infoTxt)} ${emp.searchExtra || ""}`,
+          toAsciiLower(rowTrRaw),
+          rowTrRaw,
           PDFLib
         );
         curY += ROW_H;
       }
       curY += 9.0;
+    }
+
+    // Section 1B: Parsel 4 Special Approvals / WhatsApp Notices (when present in source PDF)
+    let waStartPage = null;
+    if (waNotices.length > 0) {
+      const firstNt = waNotices[0];
+      const firstBodyCount = Math.max(1, wrapTextLines(firstNt.c0 || "", fReg, 8.2, 340.0).length);
+      let firstRightCount = 1;
+      if (firstNt.c1) firstRightCount += wrapTextLines(firstNt.c1, fBold, 7.5, 134.0).length;
+      if (firstNt.c2) firstRightCount += wrapTextLines(firstNt.c2, fReg, 7.5, 134.0).length;
+      if (firstNt.c3) firstRightCount += wrapTextLines(firstNt.c3, fBold, 7.4, 134.0).length;
+      const firstBoxH = Math.max(firstBodyCount * 10.8 + 10.0, firstRightCount * 9.8 + 10.0, 26.0);
+      if (curY + HDR_H + 5.0 + firstBoxH > BOT_Y) curPage = newPage();
+      waStartPage = curPage;
+      const waStartY = Math.max(20.0, curY - 4.0);
+      firmTargets.set("__WA__", [waStartPage, waStartY]);
+
+      drawRectTD(
+        curPage,
+        { x0: 42.0, y0: curY, x1: 553.0, y1: curY + HDR_H },
+        { fill: [1.0, 0.93, 0.72], border: [0.78, 0.48, 0.0], borderWidth: 0.8 },
+        PDFLib
+      );
+      drawTextTD(
+        curPage,
+        `PARSEL 4 ÖZEL İZİNLER / WHATSAPP ONAYLARI (${waNotices.length} Kayıt)`,
+        48.0,
+        curY + 14.8,
+        10.0,
+        fBold,
+        [0.42, 0.20, 0.0],
+        PDFLib
+      );
+      curY += HDR_H + 5.0;
+
+      for (const nt of waNotices) {
+        const bodyLines = wrapTextLines(nt.c0 || "", fReg, 8.2, 340.0);
+        const rightLines = [];
+        if (nt.c1) rightLines.push(...wrapTextLines(nt.c1, fBold, 7.5, 134.0).map((t) => ({ t, bold: true, col: [0.12, 0.31, 0.47] })));
+        if (nt.c2) rightLines.push(...wrapTextLines(nt.c2, fReg, 7.5, 134.0).map((t) => ({ t, bold: false, col: [0.22, 0.25, 0.30] })));
+        if (nt.c3) rightLines.push(...wrapTextLines(nt.c3, fBold, 7.4, 134.0).map((t) => ({ t, bold: true, col: [0.55, 0.22, 0.04] })));
+        rightLines.push({ t: `Orij. S.${nt.page}`, bold: false, col: [0.42, 0.46, 0.52] });
+
+        const boxH = Math.max(bodyLines.length * 10.8 + 10.0, rightLines.length * 9.8 + 10.0, 26.0);
+        if (curY + boxH > BOT_Y) curPage = newPage();
+
+        drawRectTD(
+          curPage,
+          { x0: 42.0, y0: curY, x1: 553.0, y1: curY + boxH },
+          { fill: [1.0, 0.99, 0.94], border: [0.85, 0.72, 0.40], borderWidth: 0.6 },
+          PDFLib
+        );
+        drawRectTD(
+          curPage,
+          { x0: 398.0, y0: curY + 2.0, x1: 550.0, y1: curY + boxH - 2.0 },
+          { fill: [0.99, 0.96, 0.87] },
+          PDFLib
+        );
+
+        let ly = curY + 12.0;
+        for (const bl of bodyLines) {
+          drawTextTD(curPage, bl, 48.0, ly, 8.2, fReg, [0.10, 0.12, 0.16], PDFLib);
+          ly += 10.8;
+        }
+        let ry = curY + 11.5;
+        for (const rl of rightLines) {
+          drawTextTD(curPage, rl.t, 404.0, ry, 7.4, rl.bold ? fBold : fReg, rl.col, PDFLib);
+          ry += 9.8;
+        }
+
+        const rawWa = `${nt.c0} ${nt.c1} ${nt.c2} ${nt.c3}`;
+        const plateTok = (nt.plates || []).map(([sp, cp]) => `${sp} ${cp} ${sp.toLowerCase()} ${cp.toLowerCase()}`).join(" ");
+        insertHiddenSearchLayer(
+          curPage,
+          fHelv,
+          fReg,
+          { x0: 44.0, y0: curY + 1.0, x1: 548.0, y1: curY + boxH - 1.0 },
+          `${toAsciiLower(rawWa)} ${plateTok}`,
+          rawWa,
+          PDFLib
+        );
+        curY += boxH + 5.0;
+      }
     }
 
     // Section 2: A-Z Directory
@@ -1172,11 +1594,14 @@
       drawTextTD(azPage, `S.${tgtPNum} ->`, 512.0, y + 11.8, 8.0, fBold, [0.05, 0.38, 0.72], PDFLib);
 
       addInternalLinkTD(out, azPage, rRect, tgtPage, tgtY);
+      const azTrRaw = `${emp.name} ${emp.firm} ${infoTxt} ${emp.searchExtra || ""}`;
       insertHiddenSearchLayer(
         azPage,
         fHelv,
+        fReg,
         { x0: 44.0, y0: y + 1.0, x1: 550.0, y1: y + ROW_H - 1.0 },
-        `${toAsciiLower(emp.name)} ${toAsciiLower(emp.firm)} ${toAsciiLower(infoTxt)} ${emp.searchExtra || ""}`,
+        toAsciiLower(azTrRaw),
+        azTrRaw,
         PDFLib
       );
       y += ROW_H;
@@ -1215,11 +1640,15 @@
         drawTextTD(mPage, truncText(rw.name, 36), 72.0, y + 11.8, 8.6, fBold, [0.08, 0.1, 0.14], PDFLib);
         drawTextTD(mPage, truncText(rw.info, 54), 295.0, y + 11.8, 8.0, fReg, [0.2, 0.2, 0.2], PDFLib);
         drawTextTD(mPage, `S.${rw.page}`, 522.0, y + 11.8, 8.0, fReg, [0.4, 0.45, 0.5], PDFLib);
+        const mTrRaw = `${sec.title} ${rw.name} ${rw.info}`;
+        const mPlates = extractPlates(`${rw.name} ${rw.info}`).map(([sp, cp]) => `${sp} ${cp} ${sp.toLowerCase()} ${cp.toLowerCase()}`).join(" ");
         insertHiddenSearchLayer(
           mPage,
           fHelv,
+          fReg,
           { x0: 44.0, y0: y + 1.0, x1: 550.0, y1: y + ROW_H - 1.0 },
-          `${toAsciiLower(sec.title)} ${toAsciiLower(rw.name)} ${toAsciiLower(rw.info)}`,
+          `${toAsciiLower(mTrRaw)} ${mPlates}`,
+          mTrRaw,
           PDFLib
         );
         y += ROW_H;
@@ -1245,12 +1674,12 @@
     drawRectTD(idxPage, { x0: 42.0, y0: 80.0, x1: 553.0, y1: 108.0 }, { fill: [1.0, 0.96, 0.85], border: [0.85, 0.65, 0.0], borderWidth: 0.7 }, PDFLib);
     drawTextTD(
       idxPage,
-      "Telefonda Arama İpucu: Arama kutusuna Türkçe harfsiz firma adı (aksoy, ucay, hsdortkol, degisim, ikiiz)",
-      50.0, 92.0, 7.9, fBold, [0.45, 0.25, 0.0], PDFLib
+      "Telefonda Arama İpucu: Arama kutusuna Türkçe veya harfsiz firma adı (üçay / ucay, aksoy, şahin / sahin)",
+      50.0, 92.0, 7.8, fBold, [0.45, 0.25, 0.0], PDFLib
     );
     drawTextTD(
       idxPage,
-      "veya çalışan adı/kodu (abdulselam, dilhan) yazdığınızda doğrudan o firmanın satırına gider.",
+      "veya çalışan adı/kodu (gökhan, ömer, abdulselam) yazdığınızda doğrudan o firmanın satırına gider.",
       50.0, 103.0, 7.8, fReg, [0.35, 0.22, 0.05], PDFLib
     );
 
@@ -1316,10 +1745,40 @@
       insertHiddenSearchLayer(
         targetIdxPage,
         fHelv,
+        fReg,
         { x0: cx0 + 4.0, y0: cy0 + 2.0, x1: cx0 + CARD_W - 4.0, y1: cy0 + CARD_H - 2.0 },
         toAsciiLower(fname),
+        fname,
         PDFLib
       );
+    }
+
+    // Optional card for Parsel 4 WhatsApp Special Approvals on Index Page
+    if (waStartPage && firmTargets.has("__WA__")) {
+      const idxWa = sortedFirmNames.length;
+      let targetIdxPage = indexPages[0];
+      let localIdx = idxWa;
+      let startYC = 161.0;
+      if (idxWa >= FIRST_PAGE_CARDS) {
+        const rem = idxWa - FIRST_PAGE_CARDS;
+        targetIdxPage = indexPages[1 + Math.floor(rem / EXTRA_PAGE_CARDS)];
+        localIdx = rem % EXTRA_PAGE_CARDS;
+        startYC = 48.0;
+      }
+      const colI = localIdx % 2;
+      const rowI = Math.floor(localIdx / 2);
+      const cx0 = 42.0 + colI * (CARD_W + GAP_X);
+      const cy0 = startYC + rowI * (CARD_H + GAP_Y);
+      if (cy0 + CARD_H <= 800.0) {
+        const crect = { x0: cx0, y0: cy0, x1: cx0 + CARD_W, y1: cy0 + CARD_H };
+        const [waP, waY] = firmTargets.get("__WA__");
+        drawRectTD(targetIdxPage, crect, { fill: [1.0, 0.96, 0.84], border: [0.82, 0.56, 0.0], borderWidth: 0.7 }, PDFLib);
+        drawRectTD(targetIdxPage, { x0: cx0 + 3.0, y0: cy0 + 3.0, x1: cx0 + 126.0, y1: cy0 + CARD_H - 3.0 }, { fill: [0.76, 0.45, 0.02] }, PDFLib);
+        drawTextTD(targetIdxPage, "ÖZEL WHATSAPP", cx0 + 9.0, cy0 + 22.0, 8.8, fBold, [1, 1, 1], PDFLib);
+        drawTextTD(targetIdxPage, `${waNotices.length} Özel İzin / Plaka`, cx0 + 134.0, cy0 + 16.5, 8.3, fBold, [0.12, 0.14, 0.18], PDFLib);
+        drawTextTD(targetIdxPage, `Sayfa ${pageOneBased(waP)}  (Orij. S.6)`, cx0 + 134.0, cy0 + 29.0, 7.5, fReg, [0.35, 0.4, 0.48], PDFLib);
+        addInternalLinkTD(out, targetIdxPage, crect, waP, waY);
+      }
     }
 
     // Top Nav Bar & Page Numbers
@@ -1352,6 +1811,10 @@
       const [tp, ty] = firmTargets.get(fname);
       toc.push({ level: 2, title: `${fname} (${firmsMap.get(fname).length})`, page: tp, yTD: ty });
     }
+    if (waStartPage && firmTargets.has("__WA__")) {
+      const [wp, wy] = firmTargets.get("__WA__");
+      toc.push({ level: 1, title: `Parsel 4 Özel İzinler / WhatsApp (${waNotices.length})`, page: wp, yTD: wy });
+    }
     toc.push({ level: 1, title: `A-Z Çalışan Dizini (${allEmployeesAz.length} Kişi)`, page: azStartPage, yTD: 0 });
     toc.push({ level: 1, title: "Mesa ASL & Kiptaş & Satış Ofisi (S.1-3)", page: p13StartPage, yTD: 0 });
     setPdfOutlines(out, toc, PDFLib);
@@ -1362,16 +1825,13 @@
     };
   }
 
-  async function buildMobileBlokPdf(srcPdfBytes, srcNumPages, oturumFiltered, grouped, groupMeta, sortedPlates, sortedKeys, dateBadge, deps, onProgress) {
+  async function buildMobileBlokPdf(oturumFiltered, grouped, groupMeta, sortedPlates, sortedKeys, dateBadge, deps, onProgress) {
     const { PDFLib, fontkit, fontRegularBytes, fontBoldBytes } = deps;
     const out = await PDFLib.PDFDocument.create();
     out.registerFontkit(fontkit);
     const fReg = await out.embedFont(fontRegularBytes, { subset: true });
     const fBold = await out.embedFont(fontBoldBytes, { subset: true });
     const fHelv = await out.embedFont(PDFLib.StandardFonts.Helvetica);
-
-    const srcLibDoc = await PDFLib.PDFDocument.load(srcPdfBytes);
-    const srcPages = srcLibDoc.getPages();
 
     // Fihrist pages (40 cards on Page 1; spillover if >40)
     const FIRST_PAGE_CARDS = 40;
@@ -1391,6 +1851,7 @@
     const groupTargets = new Map();
     const TOP_CONTENT_Y = 48.0;
     const BOT_CONTENT_Y = 790.0;
+    const MAX_PAGE_H = BOT_CONTENT_Y - TOP_CONTENT_Y;
 
     let curPage = out.addPage([PW, PH]);
     let curY = TOP_CONTENT_Y;
@@ -1402,25 +1863,14 @@
     const allPagesRef = () => out.getPages();
     const pageOneBased = (p) => allPagesRef().indexOf(p) + 1;
 
-    // Batch-embed all notification slices in one call so shared source fonts are copied ONCE (~10x smaller & faster)
-    const sliceSrcPages = [];
-    const sliceBoxes = [];
-    const partToEmbIdx = new Map();
-    for (const key of sortedKeys) {
-      for (const item of grouped.get(key)) {
-        for (const part of item.parts) {
-          partToEmbIdx.set(part, sliceSrcPages.length);
-          sliceSrcPages.push(srcPages[part.pIdx]);
-          sliceBoxes.push({
-            left: 0,
-            right: part.srcW,
-            bottom: Math.max(0, part.srcH - part.y1),
-            top: Math.min(part.srcH, part.srcH - part.y0),
-          });
-        }
+    const uniqJoin = (vals, sep) => {
+      const seen = [];
+      for (const v of vals) {
+        const t = (v || "").replace(/\s+/g, " ").trim();
+        if (t && !seen.includes(t)) seen.push(t);
       }
-    }
-    const embeddedSlices = sliceSrcPages.length ? await out.embedPages(sliceSrcPages, sliceBoxes) : [];
+      return seen.join(sep);
+    };
 
     for (let kIdx = 0; kIdx < sortedKeys.length; kIdx++) {
       if (onProgress && kIdx % 6 === 0) {
@@ -1451,9 +1901,12 @@
         if (curLn.trim()) plateLines.push(curLn);
       }
 
+      // Measure first notification so header never sits orphaned at page bottom
+      const firstParts = items[0].parts;
+      const firstBodyLines = wrapTextLines(firstParts.map((p) => p.c0).filter(Boolean).join("\n"), fReg, 8.2, 340.0);
+      const firstMinH = Math.min(85.0, Math.max(28.0, firstBodyLines.length * 10.8 + 10.0));
       const hdrH = 20.0 + plateLines.length * 11.0;
-      const firstSliceH = items[0].parts[0].y1 - items[0].parts[0].y0;
-      if (curY + hdrH + firstSliceH > BOT_CONTENT_Y) curPage = newNotifPage();
+      if (curY + hdrH + firstMinH > BOT_CONTENT_Y) curPage = newNotifPage();
 
       groupTargets.set(label, [curPage, Math.max(20.0, curY - 4.0)]);
 
@@ -1478,72 +1931,151 @@
         drawTextTD(curPage, plateLines[plI], 56.0, curY + 24.0 + plI * 11.0, 7.6, fReg, [0.25, 0.3, 0.38], PDFLib);
       }
 
-      let hdrSearch = meta.shortcuts.join(" ") + " " + toAsciiLower(owner);
+      let hdrSearchAscii = meta.shortcuts.join(" ") + " " + toAsciiLower(owner);
       for (const [sp, cp] of plates) {
-        hdrSearch += ` ${sp} ${cp} ${sp.toLowerCase()} ${cp.toLowerCase()}`;
+        hdrSearchAscii += ` ${sp} ${cp} ${sp.toLowerCase()} ${cp.toLowerCase()}`;
       }
       insertHiddenSearchLayer(
         curPage,
         fHelv,
+        fReg,
         { x0: 52.0, y0: curY + 1.0, x1: 542.0, y1: curY + hdrH - 1.0 },
-        hdrSearch,
+        hdrSearchAscii,
+        owner,
         PDFLib
       );
 
-      curY += hdrH + 2.0;
+      curY += hdrH + 4.0;
+
+      const BODY_LH = 10.8;
+      const META_LH = 9.6;
 
       for (let idxItem = 0; idxItem < items.length; idxItem++) {
         const parts = items[idxItem].parts;
-        for (const part of parts) {
-          const h = part.y1 - part.y0;
-          if (curY + h > BOT_CONTENT_Y) curPage = newNotifPage();
+        const bodyRaw = parts.map((p) => p.c0).filter(Boolean).join("\n");
+        const c1Raw = uniqJoin(parts.map((p) => p.c1), " / ");
+        const c2Raw = uniqJoin(parts.map((p) => p.c2), " / ");
+        const c3Raw = uniqJoin(parts.map((p) => p.c3), " / ");
+        const pageNums = Array.from(new Set(parts.map((p) => p.page))).sort((a, b) => a - b);
+        const pagesLbl = pageNums.length > 1 ? `${pageNums[0]}-${pageNums[pageNums.length - 1]}` : String(pageNums[0]);
+        const cardFillType = parts.map((p) => p.fill).find(Boolean) || null;
 
-          const sW = part.srcW;
-          const embeddedSlice = embeddedSlices[partToEmbIdx.get(part)];
-          curPage.drawPage(embeddedSlice, {
-            x: 0,
-            y: PH - (curY + h),
-            width: sW,
-            height: h,
-          });
+        let bodyLines = wrapTextLines(bodyRaw, fReg, 8.2, 340.0);
+        if (!bodyLines.length) bodyLines = [" "];
 
-          // Source page micro-badge at right margin (x=500..544)
-          let bRect = { x0: 500.0, y0: curY + 2.0, x1: 544.0, y1: Math.min(curY + h - 2.0, curY + 15.0) };
-          if (bRect.y1 - bRect.y0 < 10.0) {
-            bRect = { x0: 500.0, y0: curY + 1.0, x1: 544.0, y1: curY + 11.5 };
+        const metaLines = [];
+        if (c1Raw) {
+          for (const t of wrapTextLines(c1Raw, fBold, 7.6, 126.0)) metaLines.push({ t, bold: true, col: [0.10, 0.28, 0.48] });
+        }
+        if (c2Raw) {
+          for (const t of wrapTextLines(c2Raw, fReg, 7.3, 126.0)) metaLines.push({ t, bold: false, col: [0.22, 0.26, 0.32] });
+        }
+        if (c3Raw) {
+          const isBanC3 = /yasak|giremez/i.test(toAsciiLower(c3Raw));
+          for (const t of wrapTextLines(c3Raw, fBold, 7.3, 126.0)) {
+            metaLines.push({ t, bold: true, col: isBanC3 ? [0.75, 0.08, 0.08] : [0.48, 0.24, 0.04] });
           }
-          drawRectTD(curPage, bRect, { fill: [0.95, 0.96, 0.98], border: [0.84, 0.86, 0.9], borderWidth: 0.4 }, PDFLib);
-          drawTextTD(curPage, `Orij. S.${part.page}`, 505.0, bRect.y0 + (bRect.y1 - bRect.y0) * 0.72, 6.7, fReg, [0.35, 0.4, 0.5], PDFLib);
+        }
+        metaLines.push({ t: `Orij. S.${pagesLbl}`, bold: false, col: [0.40, 0.45, 0.54] });
 
-          const rawSliceTxt = `${part.c0} ${part.c1} ${part.c2} ${part.c3}`;
-          const slicePlates = extractPlates(`${part.c0} ${part.c1}`);
-          const plateTokens = slicePlates.map(([sp, cp]) => `${sp} ${cp} ${sp.toLowerCase()} ${cp.toLowerCase()}`).join(" ");
-          const hiddenTxt = [
-            meta.shortcuts.join(" "),
-            toAsciiLower(owner),
-            toAsciiLower(rawSliceTxt),
-            plateTokens,
-          ].join(" ");
+        const fullCardH = Math.max(bodyLines.length * BODY_LH + 10.0, metaLines.length * META_LH + 10.0, 24.0);
+        const hasFullFitOnEmptyPage = fullCardH <= MAX_PAGE_H;
+        if (hasFullFitOnEmptyPage && curY + fullCardH > BOT_CONTENT_Y) {
+          curPage = newNotifPage();
+        } else if (!hasFullFitOnEmptyPage && curY + 55.0 > BOT_CONTENT_Y) {
+          curPage = newNotifPage();
+        }
 
-          insertHiddenSearchLayer(
+        const cardBg = cardFillType === "yellow"
+          ? [1.0, 0.984, 0.84]
+          : (cardFillType === "orange" ? [1.0, 0.945, 0.855] : [1.0, 1.0, 1.0]);
+        const cardBorder = cardFillType === "yellow"
+          ? [0.85, 0.68, 0.12]
+          : (cardFillType === "orange" ? [0.85, 0.52, 0.14] : [0.83, 0.86, 0.91]);
+        const metaPanelBg = cardFillType ? [1.0, 0.995, 0.94] : [0.955, 0.968, 0.988];
+
+        const rawSliceTxt = `${bodyRaw} ${c1Raw} ${c2Raw} ${c3Raw}`;
+        const slicePlates = extractPlates(`${bodyRaw} ${c1Raw}`);
+        const plateTokens = slicePlates.map(([sp, cp]) => `${sp} ${cp} ${sp.toLowerCase()} ${cp.toLowerCase()}`).join(" ");
+        const hiddenAscii = [
+          meta.shortcuts.join(" "),
+          toAsciiLower(owner),
+          toAsciiLower(rawSliceTxt),
+          plateTokens,
+        ].join(" ");
+        const hiddenTrRaw = `${owner} ${rawSliceTxt}`;
+
+        let lineIdx = 0;
+        let isFirstChunk = true;
+        while (lineIdx < bodyLines.length) {
+          const availH = BOT_CONTENT_Y - curY;
+          const maxLinesHere = Math.max(1, Math.floor((availH - 10.0) / BODY_LH));
+          const chunkLines = bodyLines.slice(lineIdx, lineIdx + maxLinesHere);
+          const chunkMeta = isFirstChunk ? metaLines : [{ t: `(Devamı — Orij. S.${pagesLbl})`, bold: false, col: [0.40, 0.45, 0.54] }];
+          const chunkH = Math.max(chunkLines.length * BODY_LH + 10.0, chunkMeta.length * META_LH + 10.0, 24.0);
+
+          drawRectTD(
             curPage,
-            fHelv,
-            { x0: 52.0, y0: curY + 1.0, x1: 495.0, y1: curY + h - 1.0 },
-            hiddenTxt,
+            { x0: 51.0, y0: curY, x1: 544.0, y1: curY + chunkH },
+            { fill: cardBg, border: cardBorder, borderWidth: 0.6 },
+            PDFLib
+          );
+          drawRectTD(
+            curPage,
+            { x0: 404.0, y0: curY + 2.0, x1: 542.0, y1: curY + chunkH - 2.0 },
+            { fill: metaPanelBg },
             PDFLib
           );
 
-          curY += h;
+          let ly = curY + 12.0;
+          for (const bl of chunkLines) {
+            const blAscii = toAsciiLower(bl);
+            const isBan = /\b(?:yasaktir|giremez|yasak)\b/.test(blAscii);
+            const hasPlate = extractPlates(bl).length > 0;
+            const lFont = (isBan || hasPlate) ? fBold : fReg;
+            const lCol = isBan ? [0.76, 0.08, 0.08] : (hasPlate ? [0.06, 0.20, 0.38] : [0.10, 0.12, 0.16]);
+            drawTextTD(curPage, bl, 57.0, ly, 8.2, lFont, lCol, PDFLib);
+            ly += BODY_LH;
+          }
+
+          let my = curY + 11.5;
+          for (const ml of chunkMeta) {
+            drawTextTD(curPage, ml.t, 410.0, my, 7.3, ml.bold ? fBold : fReg, ml.col, PDFLib);
+            my += META_LH;
+          }
+
+          if (isFirstChunk) {
+            insertHiddenSearchLayer(
+              curPage,
+              fHelv,
+              fReg,
+              { x0: 52.0, y0: curY + 1.0, x1: 540.0, y1: curY + chunkH - 1.0 },
+              hiddenAscii,
+              hiddenTrRaw,
+              PDFLib
+            );
+          } else {
+            const chunkTxt = chunkLines.join(" ");
+            insertHiddenSearchLayer(
+              curPage,
+              fHelv,
+              fReg,
+              { x0: 52.0, y0: curY + 1.0, x1: 540.0, y1: curY + chunkH - 1.0 },
+              `${meta.shortcuts.join(" ")} ${toAsciiLower(chunkTxt)}`,
+              chunkTxt,
+              PDFLib
+            );
+          }
+
+          curY += chunkH;
+          lineIdx += chunkLines.length;
+          isFirstChunk = false;
+          if (lineIdx < bodyLines.length) {
+            curPage = newNotifPage();
+          }
         }
 
-        if (idxItem < items.length - 1) {
-          if (curY + 10.0 <= BOT_CONTENT_Y) {
-            drawRectTD(curPage, { x0: 51.0, y0: curY - 0.3, x1: 544.0, y1: curY + 9.5 }, { fill: GRAY_RGB }, PDFLib);
-            curY += 10.0;
-          }
-        } else {
-          curY += 7.0;
-        }
+        curY += idxItem < items.length - 1 ? 4.5 : 8.0;
       }
     }
 
@@ -1596,8 +2128,10 @@
         insertHiddenSearchLayer(
           pPage,
           fHelv,
+          fReg,
           { x0: 52.0, y0: py + 1.0, x1: 542.0, y1: py + PLATE_ROW_H - 1.0 },
           `${sp.toLowerCase()} ${cp.toLowerCase()} ${toAsciiLower(own)} ${buildAptShortcuts(lbl).join(" ")}`,
+          own,
           PDFLib
         );
         py += PLATE_ROW_H;
@@ -1617,13 +2151,13 @@
     drawRectTD(indexPage, { x0: 42.0, y0: 79.0, x1: 553.0, y1: 108.0 }, { fill: [1.0, 0.96, 0.85], border: [0.85, 0.65, 0.0], borderWidth: 0.7 }, PDFLib);
     drawTextTD(
       indexPage,
-      "Telefonda Hızlı Arama İpucu: PDF arama kutusuna Türkçe harf kullanmadan isim (ozpinar, yigitoglu, sahin),",
-      50.0, 91.5, 7.9, fBold, [0.45, 0.25, 0.0], PDFLib
+      "Telefonda Hızlı Arama İpucu: PDF arama kutusuna Türkçe veya harfsiz isim (özpınar / ozpinar, yiğitoğlu, şahin),",
+      50.0, 91.5, 7.7, fBold, [0.45, 0.25, 0.0], PDFLib
     );
     drawTextTD(
       indexPage,
       "boşluklu veya bitişik plaka (34NJR212 / 34 NJR 212) ya da daire kısayolu (6/3, 6-3, b6d3) yazarak anında bulabilirsiniz.",
-      50.0, 102.5, 7.8, fReg, [0.35, 0.22, 0.05], PDFLib
+      50.0, 102.5, 7.7, fReg, [0.35, 0.22, 0.05], PDFLib
     );
 
     const oturumFirstPNum = pageOneBased(oturumPages[0]);
@@ -1707,8 +2241,10 @@
       insertHiddenSearchLayer(
         targetIdxPage,
         fHelv,
+        fReg,
         { x0: cx0 + 4.0, y0: cy0 + 2.0, x1: cx0 + CARD_W - 4.0, y1: cy0 + CARD_H - 2.0 },
         `${meta.shortcuts.join(" ")} ${toAsciiLower(owner)}`,
+        owner,
         PDFLib
       );
     }
@@ -1762,8 +2298,10 @@
         insertHiddenSearchLayer(
           opPage,
           fHelv,
+          fReg,
           { x0: 52.0, y0: oy + 1.0, x1: 542.0, y1: oy + ROW_H - 1.0 },
           `${buildAptShortcuts(code).join(" ")} ${toAsciiLower(name)}`,
+          name,
           PDFLib
         );
         oy += ROW_H;
@@ -1857,7 +2395,6 @@
     };
 
     progress(4, "PDF açılıyor...");
-    const srcCopyForLib = pdfArrayBuffer.slice(0);
     const { pdfjsLib } = deps;
     const loadingTask = pdfjsLib.getDocument({
       data: new Uint8Array(pdfArrayBuffer),
@@ -1900,6 +2437,7 @@
     const secInfo = detectSections(pagesMeta);
 
     const firmsMap = extractParsel4Firms(pagesMeta, secInfo);
+    const p4WhatsappNotices = extractParsel4WhatsappNotices(pagesMeta, secInfo);
     const p13Sections = extractPages13Sections(pagesMeta, secInfo);
     const totalEmployees = Array.from(firmsMap.values()).reduce((acc, arr) => acc + arr.length, 0);
 
@@ -2009,11 +2547,11 @@
     });
 
     progress(56, "Firmalar ve Çalışanlar PDF'i hazırlanıyor...");
-    const firmsOut = await buildFirmsPdf(firmsMap, p13Sections, dateBadge, deps);
+    const firmsOut = await buildFirmsPdf(firmsMap, p4WhatsappNotices, p13Sections, dateBadge, deps);
 
     progress(68, "Blok 1–7 & 16 Mobil Rehber PDF'i hazırlanıyor...");
     const blokOut = await buildMobileBlokPdf(
-      srcCopyForLib, numPages, oturumFiltered, grouped, groupMeta, sortedPlates, sortedKeys, dateBadge, deps, progress
+      oturumFiltered, grouped, groupMeta, sortedPlates, sortedKeys, dateBadge, deps, progress
     );
 
     progress(96, "Son kontroller yapılıyor...");
@@ -2031,6 +2569,7 @@
       fileTag,
       firmCount: firmsMap.size,
       employeeCount: totalEmployees,
+      waNoticeCount: p4WhatsappNotices.length,
       aksoyCount: (firmsMap.get("AKSOY") || []).length,
       oturumTotal: oturumAll.length,
       oturumFiltered: oturumFiltered.length,
@@ -2045,6 +2584,61 @@
       }),
     };
 
+    const sortedFirmNamesForData = Array.from(firmsMap.keys()).sort(compareTr);
+    const directoryData = {
+      dateBadge,
+      firms: sortedFirmNamesForData.map((fname) => {
+        const emps = firmsMap.get(fname);
+        return {
+          name: fname,
+          isNew: emps.some((e) => e.isNew),
+          employees: emps.map((e) => ({
+            name: e.name,
+            info: e.info || "",
+            page: e.page,
+            isNew: Boolean(e.isNew),
+          })),
+        };
+      }),
+      p4Whatsapp: p4WhatsappNotices.map((nt) => ({
+        c0: nt.c0 || "",
+        c1: nt.c1 || "",
+        c2: nt.c2 || "",
+        c3: nt.c3 || "",
+        plates: (nt.plates || []).map((p) => p[0]),
+        page: nt.page,
+      })),
+      p13Sections: p13Sections.map((sec) => ({
+        title: sec.title,
+        rows: sec.rows.map((r) => ({
+          name: r.name,
+          info: r.info || "",
+          page: r.page,
+        })),
+      })),
+      oturum: oturumFiltered,
+      groups: sortedKeys.map((k) => {
+        const m = groupMeta.get(k);
+        const its = grouped.get(k);
+        return {
+          label: m.label,
+          owner: m.owner || "",
+          count: m.count,
+          plates: m.plates.map((p) => p[0]),
+          shortcuts: m.shortcuts,
+          items: its.map((it) => ({
+            c0: it.parts.map((p) => p.c0).filter(Boolean).join("\n"),
+            c1: Array.from(new Set(it.parts.map((p) => (p.c1 || "").trim()).filter(Boolean))).join(" / "),
+            c2: Array.from(new Set(it.parts.map((p) => (p.c2 || "").trim()).filter(Boolean))).join(" / "),
+            c3: Array.from(new Set(it.parts.map((p) => (p.c3 || "").trim()).filter(Boolean))).join(" / "),
+            fill: it.parts.map((p) => p.fill).find(Boolean) || null,
+            pages: Array.from(new Set(it.parts.map((p) => p.page))).sort((a, b) => a - b),
+          })),
+        };
+      }),
+      plates: sortedPlates,
+    };
+
     progress(100, "Hazır!");
     return {
       firmsPdfBytes: firmsOut.bytes,
@@ -2054,12 +2648,14 @@
       firmsFilename: `Parsel4_Firmalar_ve_Calisanlar_Mobil_${fileTag}.pdf`,
       blokFilename: `Blok_1-7_ve_16_Mobil_Rehber_${fileTag}.pdf`,
       stats,
+      directoryData,
     };
   }
 
   return {
     convertSchedulePdf,
     toAsciiLower,
+    toTurkishLower,
     extractPlates,
   };
 });
