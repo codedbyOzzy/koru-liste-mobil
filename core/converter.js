@@ -527,7 +527,9 @@
     let p4Page = null, p4Y = null;
     let p4ExtraPage = null, p4ExtraY = null;
     let mailPage = null, mailY = null;
+    let mailEndPage = null, mailEndY = null;
     let oturumPage = null, oturumY = null;
+    let oturumSkipY = 18.0;
 
     for (let i = 0; i < pagesMeta.length; i++) {
       for (const ln of pagesMeta[i].lines) {
@@ -546,17 +548,36 @@
           mailPage = i;
           mailY = ln[0].y0;
         }
+        if (mailPage !== null && mailEndPage === null && (norm.includes("daire teslimleri") || norm.includes("sosyal tesis danisma"))) {
+          mailEndPage = i;
+          mailEndY = ln[0].y0;
+        }
         if (oturumPage === null && norm.includes("koru oturum listesi")) {
           oturumPage = i;
           oturumY = ln[0].y0;
+          oturumSkipY = 18.0;
+        } else if (
+          oturumPage === null &&
+          (norm.includes("mulk sahibi") || norm.includes("isim soyisim")) &&
+          norm.includes("blok") &&
+          norm.includes("daire")
+        ) {
+          oturumPage = i;
+          oturumY = ln[0].y0;
+          oturumSkipY = 8.0;
         }
       }
     }
 
     if (p4Page === null || mailPage === null || oturumPage === null) {
       throw new Error(
-        "Seçilen PDF içinde beklenen bölümler (PARSEL 4 ÇALIŞAN FİRMALAR / MAİL BİLDİRİMLERİ / KORU OTURUM LİSTESİ) bulunamadı."
+        "Seçilen PDF içinde beklenen bölümler (PARSEL 4 ÇALIŞAN FİRMALAR / MAİL BİLDİRİMLERİ / KORU OTURUM LİSTESİ veya MÜLK SAHİBİ-BLOK-DAİRE) bulunamadı."
       );
+    }
+
+    if (mailEndPage === null) {
+      mailEndPage = oturumPage;
+      mailEndY = oturumY;
     }
 
     const mBars = pagesMeta[mailPage].grayBars;
@@ -566,7 +587,7 @@
       mailHdrBar = [mailY - 2.0, mailY + 9.0];
     }
 
-    return { p4Page, p4Y, p4ExtraPage, p4ExtraY, mailPage, mailY, mailHdrBar, oturumPage, oturumY };
+    return { p4Page, p4Y, p4ExtraPage, p4ExtraY, mailPage, mailY, mailHdrBar, mailEndPage, mailEndY, oturumPage, oturumY, oturumSkipY };
   }
 
   function extractParsel4Firms(pagesMeta, secInfo) {
@@ -574,6 +595,7 @@
     const { p4Page, p4Y, p4ExtraPage, p4ExtraY, mailPage, mailHdrBar } = secInfo;
     const endPage = p4ExtraPage !== null ? p4ExtraPage : mailPage;
     const mailBarY0 = mailHdrBar[0];
+    let inMfk = false;
 
     for (let pIdx = p4Page; pIdx <= endPage; pIdx++) {
       for (const ln of pagesMeta[pIdx].lines) {
@@ -582,23 +604,39 @@
         if (p4ExtraPage !== null && pIdx === p4ExtraPage && y >= p4ExtraY - 1.0) continue;
         if (pIdx === mailPage && y >= mailBarY0 - 1.0) continue;
 
+        const fullNorm = toAsciiLower(ln.map((w) => w.text).join(" "));
+        if (fullNorm.includes("mfk parsel")) {
+          inMfk = true;
+          continue;
+        }
+
         const c0 = ln.filter((w) => w.xc < 258.2).map((w) => w.text).join(" ");
         const c1 = ln.filter((w) => w.xc >= 258.2 && w.xc < 353.0).map((w) => w.text).join(" ");
         let c2 = ln.filter((w) => w.xc >= 353.0).map((w) => w.text).join(" ");
 
         if (c0 && c1) {
+          let firmName = c1;
+          let info = c2;
           let isNew = false;
           let searchExtra = "";
-          if (c1 === "AKSOY" && AKSOY_NEW_NAMES.has(c0)) {
-            c2 = "19.11.26 Oğuzhan Şahin Onaylı (Aktif)";
+          if (inMfk) {
+            if (c1.includes("PARSEL/4") || c2.includes("PARSEL/4")) {
+              firmName = "MFK";
+              info = [c1, c2].filter(Boolean).join(" | ");
+            } else {
+              inMfk = false;
+            }
+          }
+          if (!inMfk && firmName === "AKSOY" && AKSOY_NEW_NAMES.has(c0)) {
+            info = "19.11.26 Oğuzhan Şahin Onaylı (Aktif)";
             searchExtra = "19.11.2026 Oguzhan Sahin Onayli eklenmistir Kartlari aktif yeni";
             isNew = true;
           }
-          if (!firms.has(c1)) firms.set(c1, []);
-          firms.get(c1).push({
+          if (!firms.has(firmName)) firms.set(firmName, []);
+          firms.get(firmName).push({
             name: c0,
-            firm: c1,
-            info: c2,
+            firm: firmName,
+            info,
             searchExtra,
             isNew,
             page: pIdx + 1,
@@ -712,9 +750,10 @@
 
   function extractOturumListesi(pagesMeta, secInfo) {
     const rows = [];
+    const skipY = secInfo.oturumSkipY != null ? secInfo.oturumSkipY : 18.0;
     for (let pIdx = secInfo.oturumPage; pIdx < pagesMeta.length; pIdx++) {
       const words = pagesMeta[pIdx].words.filter((w) => {
-        if (pIdx === secInfo.oturumPage && w.y0 <= secInfo.oturumY + 18.0) return false;
+        if (pIdx === secInfo.oturumPage && w.y0 <= secInfo.oturumY + skipY) return false;
         return true;
       });
       if (!words.length) continue;
@@ -738,22 +777,22 @@
         }));
       };
 
-      const numWords = words.filter((w) => w.xc >= 258.0 && w.xc < 417.0);
+      const numWords = words.filter((w) => w.xc >= 275.0 && w.xc < 435.0);
       const anchorLines = buildColLines(numWords);
       const anchors = [];
       for (const lnWords of anchorLines.map((_, idx) => idx)) {
         const lineYc = anchorLines[lnWords].yc;
         const rowNumWords = numWords.filter((w) => Math.abs(w.yc - lineYc) <= 3.5);
-        const c1 = rowNumWords.filter((w) => w.xc >= 258.0 && w.xc < 353.0).sort((a, b) => a.x0 - b.x0).map((w) => w.text).join(" ");
-        const c2 = rowNumWords.filter((w) => w.xc >= 353.0 && w.xc < 417.0).sort((a, b) => a.x0 - b.x0).map((w) => w.text).join(" ");
+        const c1 = rowNumWords.filter((w) => w.xc >= 275.0 && w.xc < 353.0).sort((a, b) => a.x0 - b.x0).map((w) => w.text).join(" ");
+        const c2 = rowNumWords.filter((w) => w.xc >= 353.0 && w.xc < 435.0).sort((a, b) => a.x0 - b.x0).map((w) => w.text).join(" ");
         if (/^\d+$/.test(c1) && /^\d+$/.test(c2)) {
           anchors.push({ yc: lineYc, c1, c2, c0Lines: [] });
         }
       }
       if (!anchors.length) continue;
 
-      const c0Lines = buildColLines(words.filter((w) => w.xc < 258.0)).filter(
-        (cl) => !/^(?:isim\s+soyisim|koru\s+oturum\s+listesi)/i.test(toAsciiLower(cl.text))
+      const c0Lines = buildColLines(words.filter((w) => w.xc < 275.0)).filter(
+        (cl) => !/^(?:isim\s+soyisim|koru\s+oturum\s+listesi|mulk\s+sahibi)/i.test(toAsciiLower(cl.text))
       );
 
       for (const cl of c0Lines) {
@@ -792,12 +831,14 @@
   }
 
   function extractMailRecords(pagesMeta, secInfo) {
-    const { mailPage, mailHdrBar, oturumPage, oturumY } = secInfo;
+    const { mailPage, mailHdrBar } = secInfo;
+    const mailEndPage = secInfo.mailEndPage != null ? secInfo.mailEndPage : secInfo.oturumPage;
+    const mailEndY = secInfo.mailEndY != null ? secInfo.mailEndY : secInfo.oturumY;
     const mailBarY1 = mailHdrBar[1];
     const rawSlices = [];
     const pageTopBar = {};
 
-    for (let pIdx = mailPage; pIdx <= oturumPage; pIdx++) {
+    for (let pIdx = mailPage; pIdx <= mailEndPage; pIdx++) {
       const meta = pagesMeta[pIdx];
       const grayBars = meta.grayBars;
       const fillDraws = meta.fillDraws;
@@ -811,9 +852,9 @@
       if (pIdx === mailPage) {
         startY = mailBarY1;
         bars = grayBars.filter((b) => b[0] > mailBarY1 - 0.5);
-      } else if (pIdx === oturumPage) {
+      } else if (pIdx === mailEndPage) {
         startY = 54.5;
-        bars = grayBars.filter((b) => b[1] < oturumY);
+        bars = grayBars.filter((b) => b[1] < mailEndY - 2.0);
       } else {
         startY = 54.5;
         bars = grayBars;
@@ -828,7 +869,7 @@
         curY = by1;
       }
 
-      if (pIdx !== oturumPage && curY < 785.0) {
+      if (pIdx !== mailEndPage && curY < 785.0) {
         const wordsAfter = words.filter((w) => w.yc >= curY - 0.5);
         if (wordsAfter.length) {
           const maxWy = Math.max(...wordsAfter.map((w) => w.y1));
@@ -836,6 +877,15 @@
           const maxDy = drawsAfter.length ? Math.max(...drawsAfter) : curY;
           const endY = Number(Math.min(pageH - 53.0, Math.max(maxWy, maxDy) + 1.5).toFixed(2));
           regions.push([curY, endY, false]);
+        }
+      } else if (pIdx === mailEndPage) {
+        const wordsAfter = words.filter((w) => w.yc >= curY - 0.5 && w.yc < mailEndY - 4.0);
+        if (wordsAfter.length) {
+          const maxWy = Math.max(...wordsAfter.map((w) => w.y1));
+          const endY = Number(Math.min(mailEndY - 3.0, maxWy + 1.5).toFixed(2));
+          if (endY > curY + 1.0) {
+            regions.push([curY, endY, false]);
+          }
         }
       }
 
